@@ -1,0 +1,15 @@
+# Blocks any push / pull request that contains secrets or personal data
+# in workflow JSON files. Uses only Node, no extra dependencies.
+name: Sanitize check
+on:
+  push:
+  pull_request:
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/sanitize-check.mjs .

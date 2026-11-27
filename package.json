@@ -1,0 +1,9 @@
+{
+  "name": "n8n-workflows",
+  "private": true,
+  "description": "Sanitized n8n workflow exports by Omar Sheta",
+  "scripts": {
+    "check": "node scripts/sanitize-check.mjs .",
+    "fix": "node scripts/sanitize-check.mjs --fix ."
+  }
+}

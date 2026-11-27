@@ -1,0 +1,19 @@
+{
+  "name": "PLACEHOLDER: ai-lead-management",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## TODO: replace this file\n\nExport the real workflow from n8n (⋯ menu → Download), save it here as workflow.json, then run:\n\nnpm run check -- --fix\nnpm run check",
+        "height": 260,
+        "width": 420
+      },
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [0, 0]
+    }
+  ],
+  "connections": {},
+  "settings": { "executionOrder": "v1" },
+  "meta": { "placeholder": true }
+}
