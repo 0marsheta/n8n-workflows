@@ -1,0 +1,244 @@
+{
+  "name": "[Portfolio] Lead Mgmt · Intake",
+  "nodes": [
+    {
+      "id": "7f609ece-cd3e-2284-5cf7-936374718d4c",
+      "name": "Website form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.5,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "formTitle": "Tell me about your project",
+        "formDescription": "Describe the process you want to automate. You’ll get a reply shortly.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Full name",
+              "fieldType": "text",
+              "placeholder": "Jane Smith",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Email",
+              "fieldType": "email",
+              "placeholder": "jane@company.com",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Company",
+              "fieldType": "text",
+              "placeholder": "Acme Inc."
+            },
+            {
+              "fieldLabel": "Phone",
+              "fieldType": "text",
+              "placeholder": "Optional"
+            },
+            {
+              "fieldLabel": "What do you want to automate?",
+              "fieldType": "textarea",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "options": {
+          "appendAttribution": false,
+          "respondWithOptions": {
+            "values": {
+              "formSubmittedText": "Thanks! Your request was received. Check your inbox for a confirmation."
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "c82af529-610b-9b09-ddb9-ebfe0745fdbc",
+      "name": "Normalize form",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ source: \"form\", name: $json[\"Full name\"], email: $json[\"Email\"], company: $json[\"Company\"], phone: $json[\"Phone\"], message: $json[\"What do you want to automate?\"], receivedAt: $json.submittedAt, isTest: String($json[\"Full name\"] || \"\").startsWith(\"[TEST]\") }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "a75c1285-7a52-356d-89a4-cd6dc4536611",
+      "name": "New lead email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        220
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "label:portfolio-leads",
+          "readStatus": "unread"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "YOUR_GMAIL_O_AUTH2_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "354676e8-9992-8f71-cbd1-ddac0cae9f11",
+      "name": "Normalize email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        220
+      ],
+      "parameters": {
+        "jsCode": "// Parse \"Name <email>\" and keep only the new text of the email (drop quoted replies)\nreturn $input.all().map((i) => {\n  const from = i.json.from?.value?.[0] ?? {};\n  return {\n    json: {\n      source: 'email',\n      name: from.name ?? '',\n      email: from.address ?? '',\n      message: `${i.json.subject ?? ''}\\n\\n${(i.json.text ?? i.json.snippet ?? '').split(/\\nOn .+ wrote:/)[0]}`.trim(),\n      gmailMessageId: i.json.id,\n      gmailThreadId: i.json.threadId,\n      receivedAt: i.json.date ? new Date(i.json.date).toISOString() : undefined,\n    },\n  };\n});\n"
+      }
+    },
+    {
+      "id": "acb5c0b6-daa7-fdc6-5fb9-1661f45dfc35",
+      "name": "Telegram message",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        440
+      ],
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "28613f3a-4495-3a5a-b3b5-123919cb36d3",
+      "name": "Normalize Telegram",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        440
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ source: \"telegram\", name: [$json.message.from.first_name, $json.message.from.last_name].filter(Boolean).join(\" \"), telegramUsername: $json.message.from.username, telegramChatId: $json.message.chat.id, message: $json.message.text || \"\", receivedAt: new Date($json.message.date * 1000).toISOString() }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "e793fd21-8bc7-089e-08a7-1f5e22d5bda8",
+      "name": "Process lead (Core)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        220
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_LEAD_CORE_WORKFLOW_ID"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Website form": {
+      "main": [
+        [
+          {
+            "node": "Normalize form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize form": {
+      "main": [
+        [
+          {
+            "node": "Process lead (Core)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New lead email": {
+      "main": [
+        [
+          {
+            "node": "Normalize email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize email": {
+      "main": [
+        [
+          {
+            "node": "Process lead (Core)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram message": {
+      "main": [
+        [
+          {
+            "node": "Normalize Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Telegram": {
+      "main": [
+        [
+          {
+            "node": "Process lead (Core)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  }
+}

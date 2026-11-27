@@ -1,0 +1,201 @@
+{
+  "name": "[Portfolio] Store Assistant · Intake",
+  "nodes": [
+    {
+      "id": "3371c10f-7edb-249c-2ec6-c02ac08f36d6",
+      "name": "Support email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "label:portfolio-support",
+          "readStatus": "unread"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "YOUR_GMAIL_O_AUTH2_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "dbd4b0cf-b770-c36e-8420-1b34f8c70461",
+      "name": "Normalize email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((i) => {\n  const from = i.json.from?.value?.[0] ?? {};\n  return { json: { channel: 'email', name: from.name ?? '', email: from.address ?? '', subject: i.json.subject ?? '', message: (i.json.text ?? i.json.snippet ?? '').split(/\\nOn .+ wrote:/)[0].trim(), gmailMessageId: i.json.id } };\n});\n"
+      }
+    },
+    {
+      "id": "92b0c4a2-f4e1-123b-39ef-3ed95ce2c7ac",
+      "name": "Handle support email",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_STORE_CORE_WORKFLOW_ID"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      }
+    },
+    {
+      "id": "ddee63c1-19d9-30cd-adc0-e32d99a6aad4",
+      "name": "Chat message",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "store-assistant-chat",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "241b060c-bacd-ec80-31b6-80ff34c1403e",
+      "name": "Normalize chat",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        240
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ channel: \"chat\", name: $json.body.name || \"\", email: $json.body.email || \"\", message: String($json.body.message || \"\").slice(0, 2000) }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "a3dffe50-e92c-7fe0-32c2-c8329d1a6249",
+      "name": "Handle chat",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        240
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_STORE_CORE_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "424cdb1a-c92d-1f21-8e03-b4147214f35b",
+      "name": "Reply to chat",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        240
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.reply, ticket: $json.ticket_id || null }) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Support email": {
+      "main": [
+        [
+          {
+            "node": "Normalize email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize email": {
+      "main": [
+        [
+          {
+            "node": "Handle support email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat message": {
+      "main": [
+        [
+          {
+            "node": "Normalize chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize chat": {
+      "main": [
+        [
+          {
+            "node": "Handle chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle chat": {
+      "main": [
+        [
+          {
+            "node": "Reply to chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  }
+}

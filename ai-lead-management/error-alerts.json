@@ -1,0 +1,64 @@
+{
+  "name": "[Portfolio] Error Alerts",
+  "nodes": [
+    {
+      "id": "fee81006-a9d4-72ae-ddb9-f3aa4621e678",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "95b36853-1c09-afbe-a40a-6fa9b60cf95a",
+      "name": "Email error alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "you@example.com",
+        "subject": "={{ \"⚠️ n8n error in \" + $json.workflow.name }}",
+        "emailType": "text",
+        "message": "={{ \"Workflow: \" + $json.workflow.name + \"\\nFailed node: \" + ($json.execution.lastNodeExecuted || \"?\") + \"\\nError: \" + ($json.execution.error?.message || \"unknown\") + \"\\nMode: \" + $json.execution.mode + \"\\nExecution: \" + ($json.execution.url || $json.execution.id) + \"\\n\\nThe input is saved in the failed execution and can be retried from n8n.\" }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "YOUR_GMAIL_O_AUTH2_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Email error alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  }
+}

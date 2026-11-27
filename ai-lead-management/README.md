@@ -1,66 +1,52 @@
 # AI Lead Management System
 
-<!-- TODO (review): confirm every node, tool and setting below matches your real workflow. -->
-
-Captures leads from a web form, WhatsApp and email, then normalizes and deduplicates them. An AI agent scores each lead, which is routed by score. The workflow replies on the same channel, updates the CRM and runs timed follow-ups.
+Captures leads from a **website form** and **Gmail**, validates and deduplicates them, scores them with **OpenAI** (0–100 with a reason), saves them to a **CRM** (Google Sheets today; HubSpot ready), replies automatically, alerts the owner about hot leads, and runs a 3-step follow-up sequence that stops as soon as the lead replies.
 
 📄 **Case study:** https://omar-sheta.vercel.app/projects/ai-lead-management <!-- TODO: your real URL -->
 
 ![Workflow canvas](./screenshots/workflow.png)
-<!-- TODO: add screenshots/workflow.png, a full n8n canvas screenshot, at least 2400px wide. Blur any personal data. -->
+<!-- TODO: add screenshots/workflow.png, a full n8n canvas of workflow-core.json, at least 2400px wide -->
+
+## Workflows in this folder
+
+| File | What it does | Trigger |
+| --- | --- | --- |
+| `workflow-intake.json` | n8n hosted form + Gmail (label `portfolio-leads`) → normalize → Core. Telegram trigger included (optional) | Form / Gmail poll |
+| `workflow-core.json` | Validate → spam filter → dedupe → AI score → CRM → hot-lead alert → auto-reply → log | Sub-workflow |
+| `crm-upsert-contact.json` | **Swappable CRM module**: `provider: "sheets"` (Contacts + Activity tabs) or `"hubspot"` (CRM v3 API) | Sub-workflow |
+| `workflow-followups.json` | Sends due follow-ups (day 2, 5, 10), closes the lead after the last one | Sub-workflow |
+| `workflow-schedule.json` | Runs follow-ups every day at 10:00 | Schedule |
+| `error-alerts.json` | Emails the owner when any workflow fails | Error trigger |
 
 ## How it works
 
 ```
-Form / WhatsApp / Email ─▶ Normalize & dedupe ─▶ AI Agent (score 0–100) ─▶ Switch by score
-                                                                           ├─▶ High: alert sales owner
-                                                                           └─▶ Others: nurture sequence
-                                                     ─▶ Update CRM ─▶ Auto-reply ─▶ Wait ─▶ Follow-up
+Form / Gmail ─▶ Normalize & validate ─▶ Duplicate? Spam? Invalid email? (no AI cost for these)
+              ─▶ AI score (OpenAI, strict JSON schema, prompt-injection rules)
+              ─▶ CRM: upsert contact + activity note   (Sheets or HubSpot, one setting)
+              ─▶ score ≥ 70 → email alert to owner
+              ─▶ personalized auto-reply in the lead's language
+              ─▶ log row in "Leads" (status: hot / nurture / unqualified / needs_review)
+Daily 10:00 ─▶ Follow-ups: day 2 → day 5 → day 10 → closed_no_reply   (stops when the lead replies)
 ```
 
-| Step | Main nodes |
-| --- | --- |
-| Capture | Webhook, WhatsApp Trigger, Gmail Trigger |
-| Clean | Set, Code, Remove Duplicates |
-| Qualify | AI Agent + OpenAI Chat Model + Structured Output Parser |
-| Route | Switch |
-| CRM | HTTP Request / CRM node <!-- TODO: which CRM? --> |
-| Reply & nurture | Gmail, WhatsApp, Wait |
-| Errors | Error Trigger workflow (alerts + log) |
+## Tested
 
-## Required credentials
+25 automated end-to-end checks on a live n8n 2.48 instance (`builder/lead/test.mjs`): hot / warm / vague leads, spam blocked before AI, invalid email, prompt injection (scored 10, no prompt leak), Spanish lead (Spanish reply, English notes), duplicate skipped, returning lead stops follow-ups, CRM one-row-per-contact, 12-day follow-up simulation, error alert.
 
-Create these in n8n (**Credentials → Add credential**) and select them in the matching nodes after import:
+## Setup
 
-| Credential | Used by | Notes |
-| --- | --- | --- |
-| OpenAI API | AI Agent → Chat Model | Any model that supports structured output |
-| WhatsApp Business Cloud API | WhatsApp Trigger / Send | Needs a Meta app, phone number ID and access token |
-| Gmail OAuth2 | Gmail Trigger / Send | |
-| Google Sheets OAuth2 | Logging / lead table | <!-- TODO: remove if not used --> |
-| CRM API | CRM update | <!-- TODO: HubSpot / Airtable / other --> |
+1. **Google Sheet** with three tabs and these header rows:
+   - `Leads`: lead_id, received_at, source, name, first_name, email, phone, company, contact_key, message, score, intent, urgency, budget_signal, summary, reason, route, status, crm_contact_id, followup_step, next_followup_at, last_contact_at, is_test, notes
+   - `Contacts`: email, first_name, last_name, company, phone, lead_status, last_score, last_intent, last_lead_id, first_source, first_seen, last_seen, lead_count
+   - `Activity`: at, email, lead_id, type, score, status, note
+2. Import all six files (n8n → ⋯ → Import from file). Import `error-alerts.json`, `crm-upsert-contact.json`, `workflow-core.json` and `workflow-followups.json` first.
+3. Replace placeholders: `YOUR_GOOGLE_SHEET_ID`, `YOUR_*_WORKFLOW_ID` (Execute Workflow nodes), and the `CONFIG` block at the top of the first Code node (owner email, sender name, hot threshold, CRM provider).
+4. Connect credentials: **OpenAI**, **Gmail OAuth2**, **Google Sheets OAuth2** (HubSpot App Token and Telegram are optional).
+5. Publish the sub-workflows and Error Alerts, then test, then publish Intake and the Schedule.
 
-## Settings to fill in
-
-| Placeholder | Where | What to put |
-| --- | --- | --- |
-| `YOUR_DOCUMENTID` | Google Sheets nodes | Your sheet's ID (from its URL) |
-| `YOUR_PHONE_NUMBER_ID` | WhatsApp nodes | From Meta → WhatsApp → API Setup |
-| Score threshold | Switch node | Default `70`. Tune it for your business. |
-| Follow-up delays | Wait nodes | e.g. 1 day, 3 days |
-
-## Import & run
-
-1. Download [`workflow.json`](./workflow.json).
-2. n8n → **⋯ → Import from file…**
-3. Connect the credentials above and fill in the `YOUR_…` values.
-4. Open the **Webhook** node, copy its **Test URL** and send a sample lead:
-   ```bash
-   curl -X POST "<your-test-url>" -H "Content-Type: application/json" \
-     -d '{"name":"Test Lead","email":"lead@example.com","message":"Interested in a demo next week"}'
-   ```
-5. Check the execution, then switch to the **Production URL** and activate.
+### Switching the CRM to HubSpot
+Create a HubSpot Private App with `crm.objects.contacts.read` + `crm.objects.contacts.write`, add it in n8n as a **HubSpot App Token** credential, select it on the two HubSpot nodes in `crm-upsert-contact.json`, and set `CONFIG.defaultProvider = "hubspot"` (or `crmProvider` in Core's CONFIG). Nothing else changes.
 
 ## Security
-
-This export contains no credentials, webhook IDs or personal data. It was checked with `npm run check`. See [SECURITY.md](../SECURITY.md).
+No credentials, webhook IDs or personal data in these files. Checked with `npm run check`. See [SECURITY.md](../SECURITY.md).

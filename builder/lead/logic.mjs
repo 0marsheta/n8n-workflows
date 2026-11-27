@@ -186,5 +186,5 @@ export function planFollowups(rows, nowIso, followupDays, senderName) {
 export const LEAD_COLUMNS = [
   'lead_id', 'received_at', 'source', 'name', 'first_name', 'email', 'phone', 'company', 'contact_key', 'message',
   'score', 'intent', 'urgency', 'budget_signal', 'summary', 'reason', 'route', 'status',
-  'hubspot_contact_id', 'followup_step', 'next_followup_at', 'last_contact_at', 'is_test', 'notes',
+  'crm_contact_id', 'followup_step', 'next_followup_at', 'last_contact_at', 'is_test', 'notes',
 ];

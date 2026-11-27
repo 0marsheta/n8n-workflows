@@ -1,0 +1,398 @@
+{
+  "name": "[Portfolio] CRM · Upsert Contact",
+  "nodes": [
+    {
+      "id": "8940ca7d-ce22-28e5-ccfb-bb42acbadd72",
+      "name": "When called with a contact",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "a5e55a4f-2a28-142a-3bd3-ba9cd0898a58",
+      "name": "Pick provider",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// ── CONFIG ──\nconst CONFIG = {\n  \"defaultProvider\": \"sheets\"\n};\n\nconst input = $input.first().json;\nconst provider = input.provider || CONFIG.defaultProvider;\nif (!['sheets', 'hubspot'].includes(provider)) throw new Error(`Unknown CRM provider \"${provider}\"`);\nif (!input.contact?.email) throw new Error('CRM upsert needs contact.email');\nreturn [{ json: { ...input, provider, contact: { ...input.contact, email: input.contact.email.toLowerCase() } } }];\n"
+      }
+    },
+    {
+      "id": "520083ac-cd80-8d56-6317-052a91c0f973",
+      "name": "Route by provider",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ ['sheets','hubspot'].indexOf($json.provider) }}"
+      }
+    },
+    {
+      "id": "6e7f1c2b-1dc4-b635-a4ec-ab4cf63b82d4",
+      "name": "Find contact (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        680,
+        60
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Contacts"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "email",
+              "lookupValue": "={{ $json.contact.email }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "6c703131-467f-896b-cace-60ff2f3bd29a",
+      "name": "Merge contact record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        60
+      ],
+      "parameters": {
+        "jsCode": "const COLUMNS = [\"email\",\"first_name\",\"last_name\",\"company\",\"phone\",\"lead_status\",\"last_score\",\"last_intent\",\"last_lead_id\",\"first_source\",\"first_seen\",\"last_seen\",\"lead_count\"];\n\n// Keep first-seen data, refresh the latest lead data, count leads per contact.\nconst input = $('Pick provider').first().json;\nconst existing = $input.all().map((i) => i.json).find((r) => r.email);\nconst { contact, lead = {} } = input;\nconst now = new Date().toISOString();\nconst row = {\n  email: contact.email,\n  first_name: contact.firstName || existing?.first_name || '',\n  last_name: contact.lastName || existing?.last_name || '',\n  company: contact.company || existing?.company || '',\n  phone: contact.phone || existing?.phone || '',\n  lead_status: lead.status ?? existing?.lead_status ?? '',\n  last_score: lead.score ?? '',\n  last_intent: lead.intent ?? '',\n  last_lead_id: lead.leadId ?? '',\n  first_source: existing?.first_source || contact.source || '',\n  first_seen: existing?.first_seen || now,\n  last_seen: now,\n  lead_count: (Number(existing?.lead_count) || 0) + 1,\n};\nreturn [{ json: Object.fromEntries(COLUMNS.map((k) => [k, row[k]])), pairedItem: 0 }];\n"
+      }
+    },
+    {
+      "id": "b3d034d2-184a-8ad4-61a3-e4a4fd78af73",
+      "name": "Upsert contact (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1120,
+        60
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Contacts"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "email"
+          ],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "c56d1ca2-3bc4-c0a0-8af8-6fc81b19defd",
+      "name": "Activity entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        60
+      ],
+      "parameters": {
+        "jsCode": "const { contact, lead = {}, note = '' } = $('Pick provider').first().json;\nreturn [{ json: { at: new Date().toISOString(), email: contact.email, lead_id: lead.leadId ?? '', type: lead.type ?? 'lead_scored', score: lead.score ?? '', status: lead.status ?? '', note: String(note).slice(0, 2000) } }];\n"
+      }
+    },
+    {
+      "id": "7f6c288b-6d15-c839-f0da-17faeefd1bf3",
+      "name": "Log activity (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1560,
+        60
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Activity"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "19b4aa87-5bd9-d9cc-a24c-2736d80497a6",
+      "name": "Result (Sheets)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        60
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { provider: 'sheets', contactId: $('Merge contact record').first().json.email, created: Number($('Merge contact record').first().json.lead_count) === 1 } }];\n"
+      }
+    },
+    {
+      "id": "c4564273-56ec-950d-2f9c-c64c309136a0",
+      "name": "HubSpot: upsert contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        340
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts/batch/upsert",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ inputs: [{ idProperty: \"email\", id: $json.contact.email, properties: Object.fromEntries(Object.entries({ email: $json.contact.email, firstname: $json.contact.firstName, lastname: $json.contact.lastName, company: $json.contact.company, phone: $json.contact.phone, hs_lead_status: ({ hot: \"OPEN\", unqualified: \"UNQUALIFIED\" })[$json.lead?.status] || \"NEW\" }).filter(([k, v]) => v)) }] }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "45a75759-c857-9770-a3cc-26a48c1cae52",
+      "name": "HubSpot: add note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        340
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/notes",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: { hs_timestamp: new Date().toISOString(), hs_note_body: $(\"Pick provider\").first().json.note }, associations: [{ to: { id: $json.results[0].id }, types: [{ associationCategory: \"HUBSPOT_DEFINED\", associationTypeId: 202 }] }] }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "01ada776-3c56-85bd-1dc0-a285aa7a4529",
+      "name": "Result (HubSpot)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        340
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { provider: 'hubspot', contactId: String($('HubSpot: upsert contact').first().json.results?.[0]?.id ?? ''), created: $('HubSpot: upsert contact').first().json.results?.[0]?.new ?? null } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "When called with a contact": {
+      "main": [
+        [
+          {
+            "node": "Pick provider",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick provider": {
+      "main": [
+        [
+          {
+            "node": "Route by provider",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by provider": {
+      "main": [
+        [
+          {
+            "node": "Find contact (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HubSpot: upsert contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find contact (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Merge contact record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge contact record": {
+      "main": [
+        [
+          {
+            "node": "Upsert contact (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert contact (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Activity entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Activity entry": {
+      "main": [
+        [
+          {
+            "node": "Log activity (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log activity (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Result (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: upsert contact": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: add note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: add note": {
+      "main": [
+        [
+          {
+            "node": "Result (HubSpot)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  }
+}

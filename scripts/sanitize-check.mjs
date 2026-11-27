@@ -53,10 +53,10 @@ const SECRET_PATTERNS = [
 
 /** Possible personal / account data → WARNING (review by hand) */
 const PII_PATTERNS = [
-  ['Email address', /\b[A-Za-z0-9._%+-]+@(?!example\.(?:com|org|net)\b|test\.com\b|domain\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/],
+  ['Email address', /\b[A-Za-z0-9._%+-]+@(?!example\.(?:com|org|net)\b|test\.com\b|domain\.com\b|company\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/],
   ['Phone number', /(?:\+|\b00)\d{1,3}[\s.-]?\d{3,4}[\s.-]?\d{3,4}[\s.-]?\d{0,4}\b|\b01[0125]\d{8}\b/],
   ['Google Sheets/Docs URL', /docs\.google\.com\/(?:spreadsheets|document|presentation)\/d\/[A-Za-z0-9_-]{20,}/],
-  ['Airtable base ID', /\bapp[A-Za-z0-9]{14}\b/],
+  ['Airtable base ID', /\bapp(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{14}\b/],
   ['IP address', /\b(?:\d{1,3}\.){3}\d{1,3}\b/],
 ];
 

@@ -1,55 +1,42 @@
 # AI Content Automation
 
-<!-- TODO (review): confirm the platforms, approval channel and nodes match your real workflow. -->
-
-Turns a content brief into ideas, scripts and platform-specific drafts. Everything pauses for **human approval** before it is marked ready to publish.
+Turns a content brief into **3 ideas**, picks the strongest, and writes drafts for **LinkedIn, X, Instagram and a short video script** with **OpenAI**. Platform rules are enforced in code, not left to the AI: character limits, hashtag counts, no links, banned brand words. Drafts are saved to **Google Sheets** and sent to a human for **approval by email** (Approve / Reject buttons). Only approved posts become "ready to publish".
 
 📄 **Case study:** https://omar-sheta.vercel.app/projects/ai-content-automation <!-- TODO: your real URL -->
 
 ![Workflow canvas](./screenshots/workflow.png)
-<!-- TODO: add screenshots/workflow.png, a full n8n canvas screenshot, at least 2400px wide. -->
+<!-- TODO: add screenshots/workflow.png, a full n8n canvas of workflow-core.json -->
+
+## Workflows
+
+| File | What it does | Trigger |
+| --- | --- | --- |
+| `workflow-intake.json` | Every Monday 09:00: briefs with status `new` → Core | Schedule |
+| `workflow-core.json` | Brand voice → ideas → drafts → rules → save → approval email → update status | Sub-workflow |
 
 ## How it works
 
 ```
-Schedule / new brief row ─▶ AI: ideas ─▶ AI: scripts & captions per platform
-   ─▶ Send for review (Approve / Edit / Reject) ─▶ wait for response
-         ├─▶ Approved ─▶ Format per platform (limits, hashtags) ─▶ Save as "Ready"
-         └─▶ Rejected ─▶ Log reason
+Brief (Sheets) ─▶ Load brand voice ("Brand" tab: tone, audience, CTA, banned words, example)
+               ─▶ AI: 3 angles + pick the best ─▶ AI: LinkedIn · X · Instagram · video script
+               ─▶ Code: enforce limits (X ≤ 280), hashtags (IG ≤ 5), strip links, flag banned words
+               ─▶ Save drafts (status pending_review)
+               ─▶ Gmail "send and wait": Approve / Reject (expires after 48h → "expired", nothing published)
+               ─▶ ready_to_publish  or  rejected   (+ brief status updated)
 ```
 
-| Step | Main nodes |
-| --- | --- |
-| Start | Schedule Trigger, Google Sheets Trigger |
-| Generate | AI Agent, OpenAI / Anthropic Chat Model |
-| Review | Telegram / Gmail "Send and Wait for Response" <!-- TODO: which channel? --> |
-| Format | Code, Set |
-| Output | Google Sheets (status: Ready) <!-- TODO: platform APIs if used --> |
+Publishing to the social networks is intentionally left as the next step (a scheduler or the platform APIs); this workflow guarantees nothing goes out without a human decision.
 
-## Required credentials
+## Tested
 
-| Credential | Used by |
-| --- | --- |
-| OpenAI API and/or Anthropic API | Generation |
-| Google Sheets OAuth2 | Briefs and output |
-| Telegram Bot API (or Gmail) | Approval messages |
+14 automated end-to-end checks (`builder/content/test.mjs`) plus a real approval email: 3 ideas, a draft for every requested platform and only those, X ≤ 280 chars, every post within limits, no links, no banned words, 3–5 Instagram hashtags, video script structure, approved → ready_to_publish, rejected → rejected, brief without topic → error.
 
-## Settings to fill in
+## Setup
 
-| Placeholder | Where | What to put |
-| --- | --- | --- |
-| `YOUR_DOCUMENTID` | Sheets nodes | Your brief/content sheet ID |
-| Brand voice | "Brand guidelines" Set node | Tone, audience, banned words, examples |
-| Reviewer chat ID / email | Approval node | Who approves drafts |
-| Approval timeout | Wait settings | e.g. 24 hours |
-
-## Import & run
-
-1. Download [`workflow.json`](./workflow.json) → n8n **⋯ → Import from file…**
-2. Connect credentials and fill in placeholders.
-3. Add a test row to the brief sheet and run **Test workflow**.
-4. Approve the draft from the review message and check the sheet updates to "Ready".
+1. Google Sheet with tabs `Brand` (key, value), `Briefs` (brief_id, created_at, topic, audience, goal, platforms, status, notes) and `Content` (content_id, brief_id, created_at, idea, platform, text, hashtags, char_count, flags, status, decided_at, is_test).
+2. Import both files, replace `YOUR_GOOGLE_SHEET_ID`, `YOUR_CONTENT_CORE_WORKFLOW_ID` and the `CONFIG` block (reviewer email, approval wait hours).
+3. Credentials: **OpenAI**, **Gmail OAuth2**, **Google Sheets OAuth2**.
+4. Add a brief row with status `new`, then run Weekly Briefs once manually.
 
 ## Security
-
-No credentials, chat IDs or personal data are included. See [SECURITY.md](../SECURITY.md).
+No credentials or personal data in these files.

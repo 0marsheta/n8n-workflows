@@ -1,0 +1,336 @@
+{
+  "name": "[Portfolio] Lead Mgmt · Follow-ups",
+  "nodes": [
+    {
+      "id": "8cf1d9cd-4a99-6377-1409-cf400ac8ea00",
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "870064d0-582f-b3e8-74c3-95168c3f972a",
+      "name": "Set run time",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// ── CONFIG: edit these values to customize the workflow ──\nconst CONFIG = {\n  \"ownerEmail\": \"you@example.com\",\n  \"senderName\": \"Your Name\",\n  \"hotThreshold\": 70,\n  \"followupDays\": [\n    2,\n    5,\n    10\n  ],\n  \"crmProvider\": \"sheets\",\n  \"telegramReplyEnabled\": true\n};\n\n// Tests can pass { now } to simulate a future date; the schedule uses the real time.\nconst now = $input.first().json.now || new Date().toISOString();\nreturn [{ json: { now, config: CONFIG } }];\n"
+      }
+    },
+    {
+      "id": "bb773441-0b09-578b-f39a-0677ebcc8460",
+      "name": "Get nurture leads (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "status",
+              "lookupValue": "nurture"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "0ea68f3d-6864-ec07-d923-9d42c0732692",
+      "name": "Plan due follow-ups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "jsCode": "function planFollowups(rows, nowIso, followupDays, senderName) {\n  const now = new Date(nowIso).getTime();\n  const templates = {\n    1: (r) => ({\n      subject: `Quick follow-up on your automation idea`,\n      body: `Hi ${r.first_name || 'there'},\\n\\nJust following up on your message from a couple of days ago. If you're thinking about automating part of your workflow, I can send a short outline of how I'd approach it, with the tools involved and a rough timeline, at no cost.\\n\\nJust reply to this email and I'll put it together.\\n\\nBest,\\n${senderName}`,\n    }),\n    2: (r) => ({\n      subject: `Still thinking about automating this?`,\n      body: `Hi ${r.first_name || 'there'},\\n\\nMost teams I talk to start with one small workflow that saves a few hours a week, then build from there. If timing isn't right, no problem at all.\\n\\nWould a 20-minute call to map your process be useful? Reply with a time that works.\\n\\nBest,\\n${senderName}`,\n    }),\n    3: (r) => ({\n      subject: `Closing the loop`,\n      body: `Hi ${r.first_name || 'there'},\\n\\nI haven't heard back, so I'll close this for now. If automating it becomes a priority later, just reply to this email and we'll pick it up from here.\\n\\nAll the best,\\n${senderName}`,\n    }),\n  };\n  return (rows ?? [])\n    .filter((r) => r && r.status === 'nurture' && r.email && r.next_followup_at && new Date(r.next_followup_at).getTime() <= now)\n    .map((r) => {\n      const step = Number(r.followup_step) || 1;\n      const t = (templates[step] ?? templates[3])(r);\n      const last = step >= followupDays.length;\n      let next = '';\n      if (!last) {\n        const d = new Date(r.received_at || nowIso);\n        d.setUTCDate(d.getUTCDate() + followupDays[step]);\n        next = d.toISOString();\n      }\n      return {\n        lead_id: r.lead_id,\n        email: r.email,\n        subject: (String(r.is_test) === 'true' ? '[TEST] ' : '') + t.subject,\n        body: t.body,\n        newStep: last ? step : step + 1,\n        newStatus: last ? 'closed_no_reply' : 'nurture',\n        nextFollowupAt: next,\n        lastContactAt: nowIso,\n      };\n    });\n}\n\nconst { now, config } = $('Set run time').first().json;\nconst plan = planFollowups($input.all().map((i) => i.json), now, config.followupDays, config.senderName);\nreturn plan.length ? plan.map((p) => ({ json: p })) : [{ json: { none: true, now } }];\n"
+      }
+    },
+    {
+      "id": "6b8f492a-3adc-7c1d-1111-11a5aea61881",
+      "name": "Any due?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "due",
+              "leftValue": "={{ $json.lead_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b4e2aac3-671b-3265-55b0-0d699ce1d73f",
+      "name": "Send follow-up",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Your Name"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "YOUR_GMAIL_O_AUTH2_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "9ddeda0a-0459-b882-ff22-13ef6586aa52",
+      "name": "Next step values",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Pair each send result with its plan item; failed sends keep the old step (retried next run).\nconst plan = $('Any due?').all();\nreturn $input.all().map((res, i) => {\n  const p = plan[i].json;\n  if (res.json.error) return { json: { lead_id: p.lead_id, notes: `follow-up failed: ${res.json.error.message ?? res.json.error}` } };\n  return { json: { lead_id: p.lead_id, status: p.newStatus, followup_step: p.newStep, next_followup_at: p.nextFollowupAt, last_contact_at: p.lastContactAt } };\n});\n"
+      }
+    },
+    {
+      "id": "9510992c-3899-3278-bd6e-325847cf649b",
+      "name": "Update rows (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "lead_id"
+          ],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "ca26b96b-0819-7219-2976-30fb99e6e387",
+      "name": "Result: nothing due",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { followups_sent: 0, now: $json.now } }];\n"
+      }
+    },
+    {
+      "id": "e48f1c1e-7cff-dc4f-4457-df0e5586c9a5",
+      "name": "Result: sent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { followups_sent: $('Any due?').all().length, details: $('Next step values').all().map((i) => i.json) } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "When called": {
+      "main": [
+        [
+          {
+            "node": "Set run time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set run time": {
+      "main": [
+        [
+          {
+            "node": "Get nurture leads (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get nurture leads (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Plan due follow-ups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan due follow-ups": {
+      "main": [
+        [
+          {
+            "node": "Any due?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any due?": {
+      "main": [
+        [
+          {
+            "node": "Send follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result: nothing due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send follow-up": {
+      "main": [
+        [
+          {
+            "node": "Next step values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Next step values": {
+      "main": [
+        [
+          {
+            "node": "Update rows (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update rows (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Result: sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  }
+}

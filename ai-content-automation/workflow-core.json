@@ -1,0 +1,797 @@
+{
+  "name": "[Portfolio] Content · Core",
+  "nodes": [
+    {
+      "id": "129a6891-b1c5-dead-91b5-b796cdfe3a9e",
+      "name": "When called with a brief",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "c12af972-5143-1ed2-ad7f-aeef38e1e3d1",
+      "name": "Normalize brief",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// ── CONFIG ──\nconst CONFIG = {\n  \"ownerEmail\": \"you@example.com\",\n  \"approvalWaitHours\": 48,\n  \"allPlatforms\": [\n    \"linkedin\",\n    \"x\",\n    \"instagram\",\n    \"video_script\"\n  ]\n};\n\n// approval: \"email\" (real human review) | \"auto_approve\" / \"auto_reject\" (automated tests only)\nconst b = $input.first().json;\nconst platforms = String(b.platforms || CONFIG.allPlatforms.join(',')).split(',').map((p) => p.trim().toLowerCase()).filter((p) => CONFIG.allPlatforms.includes(p));\nif (!String(b.topic || '').trim()) throw new Error('Brief needs a topic');\nreturn [{ json: { briefId: b.brief_id || 'B-' + Date.now().toString(36), topic: String(b.topic).trim(), audience: b.audience || 'small business owners', goal: b.goal || 'build trust and start conversations', platforms: platforms.length ? platforms : CONFIG.allPlatforms, approval: ['email', 'auto_approve', 'auto_reject'].includes(b.approval) ? b.approval : 'email', isTest: Boolean(b.isTest), config: CONFIG } }];\n"
+      }
+    },
+    {
+      "id": "01ce48d3-fbfd-2ac1-6611-8380c49e71d1",
+      "name": "Load brand voice (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Brand"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "id": "fda5fcf5-6be4-1a78-2fa9-35e9a1ea88b7",
+      "name": "Brief + brand",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "jsCode": "function brandFromRows(rows) {\n  const b = {};\n  for (const r of rows ?? []) if (r && r.key) b[String(r.key).trim()] = String(r.value ?? '').trim();\n  b.banned_words = (b.banned_words || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);\n  return b;\n}\n\nreturn [{ json: { ...$('Normalize brief').first().json, brand: brandFromRows($input.all().map((i) => i.json)) } }];\n"
+      }
+    },
+    {
+      "id": "3eae8f76-b480-ee6b-d015-90788bdbb523",
+      "name": "AI: generate ideas",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ \"BRAND:\\n\" + JSON.stringify($json.brand, null, 2) + \"\\n\\nBRIEF\\nTopic: \" + $json.topic + \"\\nAudience: \" + $json.audience + \"\\nGoal: \" + $json.goal }}",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are a content strategist for a small business. Using the BRAND guidelines, propose 3 distinct post angles for the brief.\nEach idea needs: \"title\" (max 8 words), \"hook\" (the first line a reader sees, max 20 words), \"why_it_works\" (one sentence).\nReturn \"best_index\": the 0-based index of the idea most likely to resonate with the audience and serve the goal.\nFollow the brand tone. Never use banned words. No made-up statistics, client names or results."
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "c1113cc4-983b-e7b6-51ef-96085732a20b",
+      "name": "AI: generate ideas · model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        860,
+        500
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "responsesApiEnabled": false,
+        "options": {
+          "timeout": 120000,
+          "maxRetries": 2
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "YOUR_OPEN_AI_API_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "aad5a379-2140-dfb7-ecfb-dc87e7edb1c2",
+      "name": "AI: generate ideas · schema",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1020,
+        500
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"ideas\": {\n      \"type\": \"array\",\n      \"minItems\": 3,\n      \"maxItems\": 3,\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"title\": {\n            \"type\": \"string\"\n          },\n          \"hook\": {\n            \"type\": \"string\"\n          },\n          \"why_it_works\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"title\",\n          \"hook\",\n          \"why_it_works\"\n        ],\n        \"additionalProperties\": false\n      }\n    },\n    \"best_index\": {\n      \"type\": \"number\"\n    }\n  },\n  \"required\": [\n    \"ideas\",\n    \"best_index\"\n  ],\n  \"additionalProperties\": false\n}",
+        "autoFix": true
+      }
+    },
+    {
+      "id": "cfe07c08-8591-b8ae-cc58-2a7e38c02e69",
+      "name": "Pick best idea",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const b = $('Brief + brand').first().json;\nconst { ideas, best_index } = $json.output;\nconst idea = ideas[Math.min(Math.max(0, Math.round(best_index)), ideas.length - 1)];\nreturn [{ json: { ...b, ideas, idea } }];\n"
+      }
+    },
+    {
+      "id": "68a05ff9-7549-583f-f37b-8d3d89591f24",
+      "name": "AI: write platform drafts",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1340,
+        300
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ \"BRAND:\\n\" + JSON.stringify($json.brand, null, 2) + \"\\n\\nAUDIENCE: \" + $json.audience + \"\\nGOAL: \" + $json.goal + \"\\nANGLE: \" + $json.idea.title + \"\\nHOOK: \" + $json.idea.hook }}",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "message": "Write platform-specific drafts for the chosen angle, following the BRAND guidelines.\n- linkedin: 120–220 words, short paragraphs, practical, ends with a question or soft CTA. 0–3 hashtags.\n- x: one post under 240 characters, punchy. 0–2 hashtags.\n- instagram: caption of 60–120 words, friendly, line breaks, ends with a CTA. 3–5 hashtags.\n- video_script: a 30–45 second vertical video: \"hook\" (spoken first line), 3–5 \"scenes\" (what is said/shown), \"cta\".\nRules: no links, no made-up statistics, client names or results, never use banned words. Hashtags without spaces."
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "35ff9315-5ae6-4cfe-6cca-b21b6a99c36b",
+      "name": "AI: write platform drafts · model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1320,
+        500
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-5-mini"
+        },
+        "responsesApiEnabled": false,
+        "options": {
+          "timeout": 120000,
+          "maxRetries": 2
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "YOUR_OPEN_AI_API_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "3f17d4b3-41f7-2c8a-cb71-b0c70c7536c7",
+      "name": "AI: write platform drafts · schema",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1480,
+        500
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"linkedin\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"text\": {\n          \"type\": \"string\"\n        },\n        \"hashtags\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"string\"\n          }\n        }\n      },\n      \"required\": [\n        \"text\",\n        \"hashtags\"\n      ],\n      \"additionalProperties\": false\n    },\n    \"x\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"text\": {\n          \"type\": \"string\"\n        },\n        \"hashtags\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"string\"\n          }\n        }\n      },\n      \"required\": [\n        \"text\",\n        \"hashtags\"\n      ],\n      \"additionalProperties\": false\n    },\n    \"instagram\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"caption\": {\n          \"type\": \"string\"\n        },\n        \"hashtags\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"string\"\n          }\n        }\n      },\n      \"required\": [\n        \"caption\",\n        \"hashtags\"\n      ],\n      \"additionalProperties\": false\n    },\n    \"video_script\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"hook\": {\n          \"type\": \"string\"\n        },\n        \"scenes\": {\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"string\"\n          }\n        },\n        \"cta\": {\n          \"type\": \"string\"\n        }\n      },\n      \"required\": [\n        \"hook\",\n        \"scenes\",\n        \"cta\"\n      ],\n      \"additionalProperties\": false\n    }\n  },\n  \"required\": [\n    \"linkedin\",\n    \"x\",\n    \"instagram\",\n    \"video_script\"\n  ],\n  \"additionalProperties\": false\n}",
+        "autoFix": true
+      }
+    },
+    {
+      "id": "6ac402d0-1a53-9263-daea-6aee14d166b3",
+      "name": "Enforce platform rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const PLATFORM_RULES = {\"linkedin\":{\"maxChars\":3000,\"maxHashtags\":3},\"x\":{\"maxChars\":280,\"maxHashtags\":2},\"instagram\":{\"maxChars\":2200,\"maxHashtags\":5},\"video_script\":{\"maxChars\":1500,\"maxHashtags\":0}};\n\nfunction normalizeHashtag(tag) {\n  const words = String(tag).replace(/^#+/, '').split(/[^A-Za-z0-9]+/).filter(Boolean);\n  return words.length ? '#' + words.map((w) => w[0].toUpperCase() + w.slice(1)).join('') : '';\n}\n\nfunction fitTo(text, max) {\n  const t = String(text).trim();\n  if (t.length <= max) return t;\n  const cut = t.slice(0, max - 1);\n  const at = cut.lastIndexOf(' ');\n  return (at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\\s,;:.-]+$/, '') + '…';\n}\n\nfunction enforceRules(drafts, platforms, brand) {\n  const out = [];\n  for (const platform of platforms) {\n    const rule = PLATFORM_RULES[platform];\n    const d = drafts?.[platform];\n    if (!rule || !d) continue;\n    const flags = [];\n    let body =\n      platform === 'video_script'\n        ? [`HOOK: ${d.hook ?? ''}`, ...(d.scenes ?? []).map((s, i) => `SCENE ${i + 1}: ${s}`), `CTA: ${d.cta ?? ''}`].join('\\n')\n        : String(platform === 'instagram' ? d.caption ?? '' : d.text ?? '');\n    // Links are added by the human at publish time; drafts must not contain URLs\n    if (/https?:\\/\\/|www\\./i.test(body)) {\n      body = body.replace(/\\s*(https?:\\/\\/\\S+|www\\.\\S+)/gi, '');\n      flags.push('link removed');\n    }\n    const tags = [...new Set((d.hashtags ?? []).map(normalizeHashtag).filter(Boolean))];\n    if (tags.length > rule.maxHashtags) flags.push(`hashtags trimmed ${tags.length}→${rule.maxHashtags}`);\n    const hashtags = tags.slice(0, rule.maxHashtags);\n    const tagText = hashtags.length ? '\\n\\n' + hashtags.join(' ') : '';\n    const room = rule.maxChars - tagText.length;\n    if (body.length > room) {\n      body = fitTo(body, room);\n      flags.push(`shortened to fit ${rule.maxChars} chars`);\n    }\n    const text = body + tagText;\n    const banned = (brand?.banned_words ?? []).filter((w) => new RegExp(`\\\\b${w.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}\\\\b`, 'i').test(text));\n    if (banned.length) flags.push(`banned words: ${banned.join(', ')}`);\n    out.push({ platform, text, hashtags: hashtags.join(' '), char_count: text.length, within_limit: text.length <= rule.maxChars, flags: flags.join('; '), needs_attention: banned.length > 0 });\n  }\n  return out;\n}\n\n// Limits, hashtags, links and banned words are enforced here, not left to the model.\nconst b = $('Pick best idea').first().json;\nconst posts = enforceRules($json.output, b.platforms, b.brand).map((p) => ({ ...p, content_id: `${b.briefId}-${p.platform}` }));\nreturn [{ json: { ...b, posts } }];\n"
+      }
+    },
+    {
+      "id": "ff5bdd31-711d-59e8-120a-97094a914eaf",
+      "name": "Content rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const COLUMNS = [\"content_id\",\"brief_id\",\"created_at\",\"idea\",\"platform\",\"text\",\"hashtags\",\"char_count\",\"flags\",\"status\",\"decided_at\",\"is_test\"];\n\nconst b = $json;\nconst now = new Date().toISOString();\nreturn b.posts.map((p) => {\n  const row = { content_id: p.content_id, brief_id: b.briefId, created_at: now, idea: b.idea.title, platform: p.platform, text: p.text, hashtags: p.hashtags, char_count: p.char_count, flags: p.flags, status: 'pending_review', is_test: b.isTest };\n  return { json: Object.fromEntries(COLUMNS.map((k) => [k, row[k] ?? ''])) };\n});\n"
+      }
+    },
+    {
+      "id": "08041a7f-c6bc-5a02-c4f7-9a2ef3c7869d",
+      "name": "Save drafts for review (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2020,
+        300
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Content"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "6549606c-d5c0-0958-417d-09f7ab9f1adc",
+      "name": "Approval request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "function approvalMessage(brief, idea, posts) {\n  const lines = [`Brief: ${brief.topic}`, `Audience: ${brief.audience}`, `Angle: ${idea.title}: ${idea.hook}`, ''];\n  for (const p of posts) {\n    lines.push(`━━━━━━━━ ${p.platform.toUpperCase()} (${p.char_count} chars)${p.flags ? ` ⚠ ${p.flags}` : ''}`, p.text, '');\n  }\n  lines.push('Approve to mark these posts \"ready to publish\", or Reject to send them back.');\n  return lines.join('\\n');\n}\n\nconst b = $('Enforce platform rules').first().json; return [{ json: { ...b, approvalText: approvalMessage(b, b.idea, b.posts) } }];\n"
+      }
+    },
+    {
+      "id": "700f3d90-c469-d619-20a3-4d5956b3f987",
+      "name": "Approval mode",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        2460,
+        300
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ ['email','auto_approve','auto_reject'].indexOf($json.approval) }}"
+      }
+    },
+    {
+      "id": "0365fc99-9e4d-2d7e-e018-f7f55bd02012",
+      "name": "Ask for approval (Gmail)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2700,
+        160
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendAndWait",
+        "sendTo": "={{ $json.config.ownerEmail }}",
+        "subject": "={{ ($json.isTest ? \"[TEST] \" : \"\") + \"Review \" + $json.posts.length + \" drafts: \" + $json.topic }}",
+        "message": "={{ $json.approvalText }}",
+        "responseType": "approval",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Approve: ready to publish",
+            "disapproveLabel": "Reject"
+          }
+        },
+        "options": {
+          "appendAttribution": false,
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 48,
+              "resumeUnit": "hours"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "YOUR_GMAIL_O_AUTH2_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "379da45f-3490-8023-eb9d-f54efe8b4abb",
+      "name": "Test: approve",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        320
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { data: { approved: true }, simulated: true } }];\n"
+      }
+    },
+    {
+      "id": "67311de4-3fa6-b81b-b540-63bd491a5936",
+      "name": "Test: reject",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        480
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { data: { approved: false }, simulated: true } }];\n"
+      }
+    },
+    {
+      "id": "eaba58cc-89b5-4fd3-acda-6ba4db055bf9",
+      "name": "Apply decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2940,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// No click within the wait limit → no \"approved\" field → treated as not approved (nothing gets published by accident).\nconst b = $('Approval request').first().json;\nconst approved = $json.data?.approved === true;\nconst status = approved ? 'ready_to_publish' : $json.data ? 'rejected' : 'expired';\nconst at = new Date().toISOString();\nreturn b.posts.map((p) => ({ json: { content_id: p.content_id, status, decided_at: at } }));\n"
+      }
+    },
+    {
+      "id": "c7ea4403-0a0a-908e-30cd-795f0729a198",
+      "name": "Update drafts (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3160,
+        300
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Content"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "content_id"
+          ],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "98ebb311-673c-5db5-ea2e-fb133fbf9f2f",
+      "name": "Brief status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3380,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const s = $('Apply decision').first().json.status; return [{ json: { brief_id: $('Approval request').first().json.briefId, status: s === 'ready_to_publish' ? 'done' : s, notes: `${$('Apply decision').all().length} drafts ${s}` } }];\n"
+      }
+    },
+    {
+      "id": "bea65fc6-6568-bda5-c75f-bc64bb2c59a8",
+      "name": "Update brief (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3600,
+        300
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Briefs"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "brief_id"
+          ],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "18a7364f-0ef0-98e3-c0c1-0dca6010b838",
+      "name": "Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3820,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const b = $('Approval request').first().json;\nreturn [{ json: { brief_id: b.briefId, idea: b.idea.title, ideas: b.ideas.map((i) => i.title), status: $('Apply decision').first().json.status, posts: b.posts.map((p) => ({ platform: p.platform, chars: p.char_count, within_limit: p.within_limit, flags: p.flags, text: p.text })) } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "AI: generate ideas · model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: generate ideas",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "AI: generate ideas · schema",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: generate ideas · schema": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI: generate ideas",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: write platform drafts · model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: write platform drafts",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "AI: write platform drafts · schema",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: write platform drafts · schema": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI: write platform drafts",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When called with a brief": {
+      "main": [
+        [
+          {
+            "node": "Normalize brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize brief": {
+      "main": [
+        [
+          {
+            "node": "Load brand voice (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load brand voice (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Brief + brand",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Brief + brand": {
+      "main": [
+        [
+          {
+            "node": "AI: generate ideas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: generate ideas": {
+      "main": [
+        [
+          {
+            "node": "Pick best idea",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick best idea": {
+      "main": [
+        [
+          {
+            "node": "AI: write platform drafts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: write platform drafts": {
+      "main": [
+        [
+          {
+            "node": "Enforce platform rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enforce platform rules": {
+      "main": [
+        [
+          {
+            "node": "Content rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Content rows": {
+      "main": [
+        [
+          {
+            "node": "Save drafts for review (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save drafts for review (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Approval request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval request": {
+      "main": [
+        [
+          {
+            "node": "Approval mode",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval mode": {
+      "main": [
+        [
+          {
+            "node": "Ask for approval (Gmail)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Test: approve",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Test: reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask for approval (Gmail)": {
+      "main": [
+        [
+          {
+            "node": "Apply decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test: approve": {
+      "main": [
+        [
+          {
+            "node": "Apply decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test: reject": {
+      "main": [
+        [
+          {
+            "node": "Apply decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply decision": {
+      "main": [
+        [
+          {
+            "node": "Update drafts (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update drafts (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Brief status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Brief status": {
+      "main": [
+        [
+          {
+            "node": "Update brief (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update brief (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  }
+}
