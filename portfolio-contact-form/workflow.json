@@ -1,0 +1,61 @@
+{
+  "name": "Portfolio contact form",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "portfolio-contact",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Contact form webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true } }}",
+        "options": { "responseCode": 200 }
+      },
+      "name": "Respond OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "sendTo": "you@example.com",
+        "subject": "={{ 'New project inquiry: ' + $('Contact form webhook').item.json.body.name + ($('Contact form webhook').item.json.body.company ? ' (' + $('Contact form webhook').item.json.body.company + ')' : '') }}",
+        "emailType": "text",
+        "message": "={{ 'Name: ' + $('Contact form webhook').item.json.body.name + '\nEmail: ' + $('Contact form webhook').item.json.body.email + '\nCompany: ' + ($('Contact form webhook').item.json.body.company || '-') + '\nBudget: ' + $('Contact form webhook').item.json.body.budgetLabel + '\nPage: ' + $('Contact form webhook').item.json.body.page + '\nSent: ' + $('Contact form webhook').item.json.body.submittedAt + '\n\n' + $('Contact form webhook').item.json.body.description }}",
+        "options": {
+          "appendAttribution": false,
+          "replyTo": "={{ $('Contact form webhook').item.json.body.email }}"
+        }
+      },
+      "name": "Email me the inquiry",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "content": "## Portfolio contact form\n\n1. Webhook → **Authentication: Header Auth**. Create a Header Auth credential with name `X-Webhook-Secret` and the same value as `CONTACT_WEBHOOK_SECRET` in Vercel.\n2. Gmail node → connect your Gmail credential and set **To** to your inbox.\n3. Activate, copy the **Production URL** into `CONTACT_WEBHOOK_URL` in Vercel.\n\nOptional: add a Google Sheets 'Append row' node after the email to keep a log.",
+        "height": 300,
+        "width": 420
+      },
+      "name": "Setup notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [0, 200]
+    }
+  ],
+  "connections": {
+    "Contact form webhook": { "main": [[{ "node": "Respond OK", "type": "main", "index": 0 }]] },
+    "Respond OK": { "main": [[{ "node": "Email me the inquiry", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

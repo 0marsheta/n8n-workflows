@@ -10,6 +10,7 @@ Production-style AI automations built with **n8n**, **LLMs** and **APIs**. Each 
 | [AI Lead Management System](./ai-lead-management) | Captures leads from forms, WhatsApp and email, scores them with AI, replies, updates the CRM and runs follow-ups. | [Read →](https://omar-sheta.vercel.app/projects/ai-lead-management) |
 | [AI E-commerce Assistant](./ai-ecommerce-assistant) | Answers order-status questions with live data, classifies messages and routes complaints to a human. | [Read →](https://omar-sheta.vercel.app/projects/ai-ecommerce-assistant) |
 | [AI Content Automation](./ai-content-automation) | Turns a brief into ideas, scripts and platform-ready drafts, with a human approval step. | [Read →](https://omar-sheta.vercel.app/projects/ai-content-automation) |
+| [Portfolio contact form](./portfolio-contact-form) | Receives portfolio contact-form submissions (Header Auth) and emails them to me. | n/a |
 
 ## How to import a workflow
 
