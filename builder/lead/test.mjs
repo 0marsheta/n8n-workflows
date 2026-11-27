@@ -53,11 +53,23 @@ check('duplicate → skipped', by.duplicate.action === 'duplicate');
 check('returning lead → status replied', by.reply.action === 'reply' && by.reply.new_status === 'replied');
 check('auto-replies sent for contacted leads', ['hot', 'warm', 'cold', 'spanish'].every((k) => /auto-reply sent/.test(by[k].notes ?? '')));
 
+section('Failure scenarios (simulated outages)');
+const [aiDown, crmDown] = await run('lead_core', [
+  { source: 'form', name: 'Olivia Outage', email: addr('lead-aifail'), company: 'Outage Co', message: 'We need help automating appointment reminders for our physio clinic.', isTest: true, testFail: 'ai' },
+  { source: 'form', name: 'Carl Crm', email: addr('lead-crmfail'), company: 'CRM Down Ltd', message: 'Looking to automate quote follow-ups for our roofing company this month.', isTest: true, testFail: 'crm' },
+]);
+check('AI outage → lead kept, routed to needs_review (owner alerted)', aiDown.route === 'needs_review' && aiDown.score === '' && /AI error/.test(aiDown.notes), aiDown.notes);
+check('AI outage → lead still gets a safe template reply', /thanks for reaching out/i.test(aiDown.reply ?? '') && /auto-reply sent/.test(aiDown.notes));
+check('CRM outage → lead still scored, replied and logged, CRM error recorded', crmDown.action === 'processed' && /CRM error/.test(crmDown.notes) && /auto-reply sent/.test(crmDown.notes) && !crmDown.crm_contact_id, crmDown.notes);
+const [ignored] = await run('lead_core', [{ source: 'form', name: 'Real Visitor', email: addr('lead-realfail'), message: 'We want to automate onboarding for new clients at our accounting firm.', testFail: 'ai' }]);
+check('testFail is ignored for non-test traffic (real AI scoring used)', ignored.route !== 'needs_review' && typeof ignored.score === 'number', `${ignored.route} ${ignored.score}`);
+
 section('CRM (Google Sheets provider)');
 const contacts = await readTab(SHEET, 'Contacts');
 const activity = await readTab(SHEET, 'Activity');
 const c = (tag) => contacts.find((r) => r.email === addr(tag));
 check('one contact per email (no duplicates)', new Set(contacts.map((r) => r.email)).size === contacts.length, `${contacts.length} contacts`);
+check('CRM outage lead never reached the CRM', !c('lead-crmfail'));
 check('spam/invalid never reach the CRM', !c('lead-spam') && !contacts.some((r) => r.email === 'not-an-email'));
 check('contact fields mapped (name, company, phone)', c('lead-hot')?.first_name === 'Sarah' && c('lead-hot')?.company === 'Mitchell Dental Group' && c('lead-hot')?.phone.includes('512'));
 check('returning lead: lead_count 2, status replied', c('lead-warm')?.lead_count === '2' && c('lead-warm')?.lead_status === 'replied', `count ${c('lead-warm')?.lead_count}, ${c('lead-warm')?.lead_status}`);

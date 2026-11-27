@@ -20,6 +20,8 @@ export const RUN_TARGETS = {
   crm: ['crm', true],
   store_core: ['storeCore', true],
   content_core: ['contentCore', true],
+  guard: ['guard', true],
+  contact_core: ['contactCore', true],
   // Fire-and-forget: starts the workflow and returns immediately (used for the real email-approval test)
   content_core_async: ['contentCore', false],
 };
@@ -67,14 +69,17 @@ export function buildRunner() {
         `const TOKEN = ${JSON.stringify(INSTANCE.testToken)};\n\n` +
         codeOf(() => {
           // Reject anything without the secret header. This runner is only active during testing.
+          // Accepts the test header, or X-Webhook-Secret exactly as the Vercel contact function sends it.
           const req = $input.first().json;
-          if (req.headers['x-test-token'] !== TOKEN) throw new Error('Unauthorized test request');
-          return [{ json: { ...(req.body ?? {}) } }];
+          const token = req.headers['x-test-token'] || req.headers['x-webhook-secret'];
+          if (token !== TOKEN) throw new Error('Unauthorized test request');
+          const action = req.body?.action || req.query?.action;
+          return [{ json: { ...(req.body ?? {}), action } }];
         }),
     },
     [220, 400],
   );
-  const ACTIONS = ['ping', 'error_test', 'sheets_create', 'sheets_prepare', 'sheets_read', 'run'];
+  const ACTIONS = ['ping', 'error_test', 'sheets_create', 'sheets_prepare', 'sheets_read', 'run', 'contact'];
   wf.add('Route by action', 'n8n-nodes-base.switch', 3.4, { mode: 'expression', numberOutputs: ACTIONS.length, output: `={{ ${JSON.stringify(ACTIONS)}.indexOf($json.action) }}` }, [440, 400]);
   wf.add('Respond', 'n8n-nodes-base.respondToWebhook', 1.4, { respondWith: 'allIncomingItems', options: {} }, [1900, 400]);
   wf.chain('Test webhook', 'Check token', 'Route by action');
@@ -213,5 +218,14 @@ export function buildRunner() {
     wf.connect('Route by workflow', node, i);
     wf.connect(node, 'Respond');
   });
+
+  // contact: same payload + status codes as the production Contact · Webhook (for Vercel → n8n tests)
+  if (IDS[NAMES.contactCore]) {
+    wf.add('Contact submission', 'n8n-nodes-base.code', 2, { jsCode: codeOf(() => { const { action, ...body } = $json; return [{ json: { ...body, isTest: true } }]; }) }, [700, 1400]);
+    wf.add('Contact via HTTP (test)', 'n8n-nodes-base.executeWorkflow', 1.2, { source: 'database', workflowId: rl(IDS[NAMES.contactCore], 'id'), mode: 'once', options: { waitForSubWorkflow: true } }, [920, 1400]);
+    wf.add('Respond with status', 'n8n-nodes-base.respondToWebhook', 1.4, { respondWith: 'json', responseBody: '={{ JSON.stringify({ ok: $json.ok, error: $json.error, fields: $json.fields, retryAfterSec: $json.retryAfterSec, id: $json.id }) }}', options: { responseCode: '={{ $json.status || 500 }}' } }, [1140, 1400]);
+    wf.connect('Route by action', 'Contact submission', 6);
+    wf.chain('Contact submission', 'Contact via HTTP (test)', 'Respond with status');
+  }
   return wf;
 }

@@ -110,7 +110,7 @@
         220
       ],
       "parameters": {
-        "jsCode": "// Parse \"Name <email>\" and keep only the new text of the email (drop quoted replies)\nreturn $input.all().map((i) => {\n  const from = i.json.from?.value?.[0] ?? {};\n  return {\n    json: {\n      source: 'email',\n      name: from.name ?? '',\n      email: from.address ?? '',\n      message: `${i.json.subject ?? ''}\\n\\n${(i.json.text ?? i.json.snippet ?? '').split(/\\nOn .+ wrote:/)[0]}`.trim(),\n      gmailMessageId: i.json.id,\n      gmailThreadId: i.json.threadId,\n      receivedAt: i.json.date ? new Date(i.json.date).toISOString() : undefined,\n    },\n  };\n});\n"
+        "jsCode": "// Parse \"Name <email>\" and keep only the new text of the email (drop quoted replies)\r\nreturn $input.all().map((i) => {\r\n  const from = i.json.from?.value?.[0] ?? {};\r\n  return {\r\n    json: {\r\n      source: 'email',\r\n      name: from.name ?? '',\r\n      email: from.address ?? '',\r\n      message: `${i.json.subject ?? ''}\\n\\n${(i.json.text ?? i.json.snippet ?? '').split(/\\nOn .+ wrote:/)[0]}`.trim(),\r\n      gmailMessageId: i.json.id,\r\n      gmailThreadId: i.json.threadId,\r\n      receivedAt: i.json.date ? new Date(i.json.date).toISOString() : undefined,\r\n    },\r\n  };\r\n});\n"
       }
     },
     {
@@ -150,7 +150,7 @@
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        480,
+        1540,
         220
       ],
       "parameters": {
@@ -164,6 +164,104 @@
         "options": {
           "waitForSubWorkflow": false
         }
+      }
+    },
+    {
+      "id": "b7e58765-e2ce-1d12-0f91-3420b472d89b",
+      "name": "For each lead",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        480,
+        120
+      ],
+      "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "id": "6d8be4ec-d7b5-0484-218a-9a1c6b9e246b",
+      "name": "Guard input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        200
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { scope: $json.source === 'email' ? 'lead_email' : 'lead_form', key: $json.email } }];\n"
+      }
+    },
+    {
+      "id": "db36330d-9eff-2a87-923e-1819d29000d9",
+      "name": "Rate limit",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        920,
+        200
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GUARD_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "de40a07b-7be9-c220-d4f5-b4f529fb5843",
+      "name": "Within limits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1140,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ok",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4fb67d46-6bd5-bd13-62d4-407b3d62b5fd",
+      "name": "Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        160
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: $('For each lead').first().json }];\n"
       }
     }
   ],
@@ -183,7 +281,7 @@
       "main": [
         [
           {
-            "node": "Process lead (Core)",
+            "node": "For each lead",
             "type": "main",
             "index": 0
           }
@@ -205,7 +303,81 @@
       "main": [
         [
           {
+            "node": "For each lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "For each lead": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Guard input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard input": {
+      "main": [
+        [
+          {
+            "node": "Rate limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate limit": {
+      "main": [
+        [
+          {
+            "node": "Within limits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Within limits?": {
+      "main": [
+        [
+          {
+            "node": "Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "For each lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead": {
+      "main": [
+        [
+          {
             "node": "Process lead (Core)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process lead (Core)": {
+      "main": [
+        [
+          {
+            "node": "For each lead",
             "type": "main",
             "index": 0
           }
@@ -227,7 +399,7 @@
       "main": [
         [
           {
-            "node": "Process lead (Core)",
+            "node": "For each lead",
             "type": "main",
             "index": 0
           }

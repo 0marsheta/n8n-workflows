@@ -25,6 +25,9 @@ const exportMode = args.includes('--export');
 const PLAN = [
   { file: 'errors.json', name: '[Portfolio] Error Alerts', publish: true },
   { file: 'crm.json', name: '[Portfolio] CRM · Upsert Contact', publish: true },
+  { file: 'guard.json', name: '[Portfolio] Abuse Guard', publish: true },
+  { file: 'contact-core.json', name: '[Portfolio] Contact · Core', publish: true },
+  { file: 'contact-webhook.json', name: '[Portfolio] Contact · Webhook', publish: false },
   { file: 'lead-core.json', name: '[Portfolio] Lead Mgmt · Core', publish: true },
   { file: 'lead-followups.json', name: '[Portfolio] Lead Mgmt · Follow-ups', publish: true },
   { file: 'lead-intake.json', name: '[Portfolio] Lead Mgmt · Intake', publish: false },

@@ -34,6 +34,8 @@ export function normalizeMessage(raw, nowIso) {
     orderIdFromText: orderId,
     gmailMessageId: clean(raw.gmailMessageId, 200),
     isTest: Boolean(raw.isTest),
+    // Failure injection for automated tests only: ignored unless isTest is set
+    testFail: raw.isTest ? String(raw.testFail ?? '') : '',
   };
 }
 

@@ -1,0 +1,117 @@
+{
+  "name": "[Portfolio] Contact · Webhook",
+  "nodes": [
+    {
+      "id": "9a8053f8-278b-7a45-2a12-71703f27106a",
+      "name": "Contact form (Header Auth)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "portfolio-contact",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": false
+        }
+      }
+    },
+    {
+      "id": "79474df4-6408-2c06-303f-42535997d81a",
+      "name": "Submission",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { ...($json.body ?? {}), isTest: false } }];\n"
+      }
+    },
+    {
+      "id": "ba90dd60-7eb5-3e25-a9a5-e07c0c667d50",
+      "name": "Process (Contact · Core)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CONTACT_CORE_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "dcd241c7-9480-79d2-3e31-525c9a31ea43",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: $json.ok, error: $json.error, fields: $json.fields, retryAfterSec: $json.retryAfterSec }) }}",
+        "options": {
+          "responseCode": "={{ $json.status || 500 }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Contact form (Header Auth)": {
+      "main": [
+        [
+          {
+            "node": "Submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submission": {
+      "main": [
+        [
+          {
+            "node": "Process (Contact · Core)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process (Contact · Core)": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  }
+}

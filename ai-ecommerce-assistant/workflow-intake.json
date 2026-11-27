@@ -41,7 +41,105 @@
         0
       ],
       "parameters": {
-        "jsCode": "return $input.all().map((i) => {\n  const from = i.json.from?.value?.[0] ?? {};\n  return { json: { channel: 'email', name: from.name ?? '', email: from.address ?? '', subject: i.json.subject ?? '', message: (i.json.text ?? i.json.snippet ?? '').split(/\\nOn .+ wrote:/)[0].trim(), gmailMessageId: i.json.id } };\n});\n"
+        "jsCode": "return $input.all().map((i) => {\r\n  const from = i.json.from?.value?.[0] ?? {};\r\n  return { json: { channel: 'email', name: from.name ?? '', email: from.address ?? '', subject: i.json.subject ?? '', message: (i.json.text ?? i.json.snippet ?? '').split(/\\nOn .+ wrote:/)[0].trim().slice(0, 4000), gmailMessageId: i.json.id } };\r\n});\n"
+      }
+    },
+    {
+      "id": "2643721e-4aac-55a2-ff79-61c99ebb8f23",
+      "name": "For each email",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "id": "42b63fca-d9d9-6376-3abf-67ae250655ad",
+      "name": "Email guard input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        80
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { scope: 'support_email', key: $json.email } }];\n"
+      }
+    },
+    {
+      "id": "15075aa7-bc04-f075-ebf0-d9723db6d7e5",
+      "name": "Email rate limit",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        80
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GUARD_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "9da15b8d-7c78-8da8-ba80-4664e014f805",
+      "name": "Email allowed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ok",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3845c3fe-b42c-9cbe-61d8-336d555676bf",
+      "name": "Email message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        40
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: $('For each email').first().json }];\n"
       }
     },
     {
@@ -50,8 +148,8 @@
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        440,
-        0
+        1540,
+        40
       ],
       "parameters": {
         "source": "database",
@@ -60,41 +158,183 @@
           "mode": "id",
           "value": "YOUR_STORE_CORE_WORKFLOW_ID"
         },
-        "mode": "each",
+        "mode": "once",
         "options": {
-          "waitForSubWorkflow": false
+          "waitForSubWorkflow": true
         }
-      }
+      },
+      "onError": "continueRegularOutput"
     },
     {
-      "id": "ddee63c1-19d9-30cd-adc0-e32d99a6aad4",
-      "name": "Chat message",
+      "id": "fc7445ef-97e1-94f2-118a-247a64a62680",
+      "name": "Chat message (Header Auth)",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
       "position": [
         0,
-        240
+        360
       ],
       "parameters": {
         "httpMethod": "POST",
         "path": "store-assistant-chat",
+        "authentication": "headerAuth",
         "responseMode": "responseNode",
+        "options": {
+          "rawBody": false
+        }
+      }
+    },
+    {
+      "id": "bb2d6483-a5de-235f-d259-139fc950941a",
+      "name": "Validate chat",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        360
+      ],
+      "parameters": {
+        "jsCode": "// Only your backend can call this (Header Auth). Still: never trust the payload.\r\nconst b = $json.body ?? {};\r\nconst clean = (v, max) => String(v ?? '').replace(/[\\u0000-\\u001F\\u007F]/g, ' ').trim().slice(0, max);\r\nconst msg = { channel: 'chat', name: clean(b.name, 100), email: clean(b.email, 254).toLowerCase(), message: clean(b.message, 1000) };\r\nconst errors = [];\r\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(msg.email)) errors.push('email');\r\nif (msg.message.length < 2) errors.push('message');\r\nif (String(b.message ?? '').length > 1000) errors.push('message too long (max 1000)');\r\nconst ip = String($json.headers['x-client-ip'] || $json.headers['x-forwarded-for'] || '').split(',')[0].trim();\r\nreturn [{ json: { ...msg, valid: errors.length === 0, errors, scope: 'chat', key: msg.email, ip } }];\n"
+      }
+    },
+    {
+      "id": "3d4e4233-641b-45a8-86c1-3c0bea7b5d83",
+      "name": "Chat valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        360
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
         "options": {}
       }
     },
     {
-      "id": "241b060c-bacd-ec80-31b6-80ff34c1403e",
-      "name": "Normalize chat",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
+      "id": "0ba8914a-95d7-b6df-c3ea-cb8eb3936caa",
+      "name": "Reply 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
       "position": [
-        220,
-        240
+        660,
+        500
       ],
       "parameters": {
-        "mode": "raw",
-        "jsonOutput": "={{ JSON.stringify({ channel: \"chat\", name: $json.body.name || \"\", email: $json.body.email || \"\", message: String($json.body.message || \"\").slice(0, 2000) }) }}",
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: \"validation\", fields: $json.errors }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "77b92296-c5e4-2bed-0ba9-c775cfe18996",
+      "name": "Chat rate limit",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GUARD_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "6cf55980-68b3-bcfc-06ec-da45e254b33f",
+      "name": "Chat allowed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ok",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
         "options": {}
+      }
+    },
+    {
+      "id": "e8b75e9c-2430-536f-f9b0-5d9fefca66e7",
+      "name": "Reply 429",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1100,
+        440
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: \"rate_limited\", retryAfterSec: $json.retryAfterSec }) }}",
+        "options": {
+          "responseCode": 429
+        }
+      }
+    },
+    {
+      "id": "de55041e-7706-82f5-2e9f-c1a61ee4778d",
+      "name": "Chat input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        260
+      ],
+      "parameters": {
+        "jsCode": "const m = $('Validate chat').first().json; return [{ json: { channel: 'chat', name: m.name, email: m.email, message: m.message } }];\n"
       }
     },
     {
@@ -103,8 +343,8 @@
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        440,
-        240
+        1320,
+        260
       ],
       "parameters": {
         "source": "database",
@@ -125,12 +365,12 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
       "position": [
-        660,
-        240
+        1540,
+        260
       ],
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({ reply: $json.reply, ticket: $json.ticket_id || null }) }}",
+        "responseBody": "={{ JSON.stringify({ ok: true, reply: $json.reply, ticket: $json.ticket_id || null }) }}",
         "options": {}
       }
     }
@@ -151,6 +391,69 @@
       "main": [
         [
           {
+            "node": "For each email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "For each email": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Email guard input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email guard input": {
+      "main": [
+        [
+          {
+            "node": "Email rate limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email rate limit": {
+      "main": [
+        [
+          {
+            "node": "Email allowed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email allowed?": {
+      "main": [
+        [
+          {
+            "node": "Email message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "For each email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email message": {
+      "main": [
+        [
+          {
             "node": "Handle support email",
             "type": "main",
             "index": 0
@@ -158,18 +461,87 @@
         ]
       ]
     },
-    "Chat message": {
+    "Handle support email": {
       "main": [
         [
           {
-            "node": "Normalize chat",
+            "node": "For each email",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Normalize chat": {
+    "Chat message (Header Auth)": {
+      "main": [
+        [
+          {
+            "node": "Validate chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate chat": {
+      "main": [
+        [
+          {
+            "node": "Chat valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat valid?": {
+      "main": [
+        [
+          {
+            "node": "Chat rate limit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat rate limit": {
+      "main": [
+        [
+          {
+            "node": "Chat allowed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat allowed?": {
+      "main": [
+        [
+          {
+            "node": "Chat input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply 429",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat input": {
       "main": [
         [
           {

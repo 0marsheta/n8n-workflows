@@ -1,0 +1,676 @@
+{
+  "name": "[Portfolio] Contact · Core",
+  "nodes": [
+    {
+      "id": "12cf6e61-0a8c-5e02-31d7-4b653f06f6cf",
+      "name": "When called with a submission",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "35b93093-cb06-afb2-b346-fb15bdd469dc",
+      "name": "Validate & classify",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// ── CONFIG ──\nconst CONFIG = {\n  \"ownerEmail\": \"you@example.com\"\n};\nconst BUDGETS = {\"under-1k\":\"Under $1,000\",\"1k-3k\":\"$1,000 – $3,000\",\"3k-7.5k\":\"$3,000 – $7,500\",\"7.5k-plus\":\"$7,500+\",\"not-sure\":\"Not sure yet\"};\n\nfunction validateContact(input) {\n  const clean = (v, max) => String(v ?? '').replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g, '').trim().slice(0, max);\n  const d = {\n    name: clean(input.name, 200).replace(/\\s+/g, ' '),\n    email: clean(input.email, 300).toLowerCase(),\n    company: clean(input.company, 200),\n    budget: clean(input.budget, 40),\n    description: clean(input.description, 6000),\n    page: clean(input.page, 300),\n  };\n  const fields = {};\n  if (d.name.length < 2 || d.name.length > 100) fields.name = 'Please enter your full name.';\n  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(d.email) || d.email.length > 254) fields.email = 'Please enter a valid email address.';\n  if (d.company.length > 120) fields.company = 'Company name is too long.';\n  if (!(d.budget in BUDGETS)) fields.budget = 'Please choose an estimated budget.';\n  if (d.description.length < 20 || d.description.length > 5000) fields.description = 'Please describe your project in 20–5000 characters.';\n  return { data: { ...d, budgetLabel: BUDGETS[d.budget] ?? '' }, fields, valid: Object.keys(fields).length === 0 };\n}\n\nfunction contactSpamCheck(d) {\n  const text = `${d.name} ${d.company} ${d.description}`;\n  const signals = [];\n  if ((text.match(/https?:\\/\\/|www\\./gi) ?? []).length >= 3) signals.push('3+ links');\n  if (/\\b(backlinks?|seo services?|guest post|crypto|casino|viagra|buy followers|rank #?1|web traffic)\\b/i.test(text)) signals.push('spam keywords');\n  if (/(.)\\1{9,}/.test(text)) signals.push('repeated characters');\n  if (/<\\s*(a|script|iframe)\\b/i.test(text)) signals.push('HTML in message');\n  if (/^[^a-z]*$/.test(d.description) && /[A-Z]{20,}/.test(d.description)) signals.push('all caps');\n  return { isSpam: signals.length > 0, reason: signals.join(', ') };\n}\n\nfunction guardHash(s) {\n  let h = 0x811c9dc5;\n  const str = String(s ?? '').toLowerCase().trim();\n  for (let i = 0; i < str.length; i++) {\n    h ^= str.charCodeAt(i);\n    h = Math.imul(h, 0x01000193) >>> 0;\n  }\n  return h.toString(16).padStart(8, '0');\n}\n\n// Defense in depth: the Vercel function already validated, but n8n never trusts its caller.\nconst input = $input.first().json;\nconst v = validateContact(input);\nconst spam = v.valid ? contactSpamCheck(v.data) : { isSpam: false, reason: '' };\nconst outcome = !v.valid ? 'invalid' : spam.isSpam ? 'spam' : 'ok';\nreturn [{ json: { outcome, fields: v.fields, data: v.data, spamReason: spam.reason, id: 'S-' + guardHash(v.data.email + '|' + v.data.description), contentHash: guardHash(v.data.description), ipHash: String(input.ipHash ?? '').slice(0, 32), receivedAt: new Date().toISOString(), isTest: Boolean(input.isTest), config: CONFIG } }];\n"
+      }
+    },
+    {
+      "id": "9cc41e7b-a78e-f552-11b1-d248d451d49f",
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ ['invalid','spam','ok'].indexOf($json.outcome) }}"
+      }
+    },
+    {
+      "id": "2a431c54-4cba-2c72-e510-12178d4f04d7",
+      "name": "Result: invalid (400)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        60
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { status: 400, ok: false, error: 'validation', fields: $json.fields } }];\n"
+      }
+    },
+    {
+      "id": "99b44f71-4e3a-496b-22d2-00cefaaac777",
+      "name": "Spam row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const COLUMNS = [\"submission_id\",\"received_at\",\"name\",\"email\",\"company\",\"budget\",\"description\",\"page\",\"ip_hash\",\"status\",\"reason\",\"is_test\"];\n\nconst s = $('Validate & classify').first().json;\nconst g = $input.first().json;\nconst r = { submission_id: s.id, received_at: s.receivedAt, ...s.data, ip_hash: s.ipHash, status: \"spam\", reason: s.spamReason || g.reason || '', is_test: s.isTest };\nreturn [{ json: Object.fromEntries(COLUMNS.map((k) => [k, r[k] ?? ''])) }];\n"
+      }
+    },
+    {
+      "id": "7748a809-704a-cbff-a7f3-75a8cc55877e",
+      "name": "Log spam (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        920,
+        200
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "c288e84a-324f-9ba8-7eb7-9e17972e5881",
+      "name": "Result: spam (200)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        200
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { status: 200, ok: true, filtered: 'spam' } }];\n"
+      }
+    },
+    {
+      "id": "a87ddd1b-8852-79d5-eafd-2a23175c5271",
+      "name": "Guard input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        400
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { scope: 'contact', key: $json.data.email, ip: $json.ipHash } }];\n"
+      }
+    },
+    {
+      "id": "efcd444b-2941-affe-b882-9a7386c66651",
+      "name": "Rate limit (Abuse Guard)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        920,
+        400
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GUARD_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "fd8104f1-f752-30a1-133a-bd663a780dcd",
+      "name": "Within limits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1140,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ok",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ad62fbbb-42ad-5b79-7db4-903b9e1064eb",
+      "name": "Rate-limited row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        540
+      ],
+      "parameters": {
+        "jsCode": "const COLUMNS = [\"submission_id\",\"received_at\",\"name\",\"email\",\"company\",\"budget\",\"description\",\"page\",\"ip_hash\",\"status\",\"reason\",\"is_test\"];\n\nconst s = $('Validate & classify').first().json;\nconst g = $input.first().json;\nconst r = { submission_id: s.id, received_at: s.receivedAt, ...s.data, ip_hash: s.ipHash, status: \"rate_limited\", reason: s.spamReason || g.reason || '', is_test: s.isTest };\nreturn [{ json: Object.fromEntries(COLUMNS.map((k) => [k, r[k] ?? ''])) }];\n"
+      }
+    },
+    {
+      "id": "67a380b3-09e0-ffc1-b8db-8fc1a73dd7a2",
+      "name": "Log rate-limited (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1580,
+        540
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "d23b599a-1cd4-59c2-5a50-a12780c8c697",
+      "name": "Result: too many (429)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        540
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { status: 429, ok: false, error: 'rate_limited', retryAfterSec: $('Rate limit (Abuse Guard)').first().json.retryAfterSec } }];\n"
+      }
+    },
+    {
+      "id": "caf9f5e7-42e6-417a-e4db-6a694bc536a5",
+      "name": "Earlier submissions (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1360,
+        360
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "email",
+              "lookupValue": "={{ $(\"Validate & classify\").first().json.data.email }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "a5d57c15-2d5a-e0b9-6121-f19bd8fb9665",
+      "name": "Duplicate?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        360
+      ],
+      "parameters": {
+        "jsCode": "// Same person, same message, accepted in the last 24h → don't notify twice.\nconst s = $('Validate & classify').first().json;\nconst day = Date.now() - 24 * 3600 * 1000;\nconst dup = $input.all().some((i) => i.json.submission_id === s.id && i.json.status === 'accepted' && new Date(i.json.received_at).getTime() > day);\nreturn [{ json: { duplicate: dup } }];\n"
+      }
+    },
+    {
+      "id": "0401a2f1-b772-0c73-67b3-2937817d5cb7",
+      "name": "New message?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1800,
+        360
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "new",
+              "leftValue": "={{ !$json.duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d94dc49a-2f73-6094-d3d2-313983815dd4",
+      "name": "Result: duplicate (200)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2020,
+        460
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { status: 200, ok: true, duplicate: true } }];\n"
+      }
+    },
+    {
+      "id": "755e64cd-a7b7-9d9e-52d1-91f7bd376a24",
+      "name": "Accepted row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2020,
+        260
+      ],
+      "parameters": {
+        "jsCode": "const COLUMNS = [\"submission_id\",\"received_at\",\"name\",\"email\",\"company\",\"budget\",\"description\",\"page\",\"ip_hash\",\"status\",\"reason\",\"is_test\"];\n\nconst s = $('Validate & classify').first().json;\nconst g = $input.first().json;\nconst r = { submission_id: s.id, received_at: s.receivedAt, ...s.data, ip_hash: s.ipHash, status: \"accepted\", reason: s.spamReason || g.reason || '', is_test: s.isTest };\nreturn [{ json: Object.fromEntries(COLUMNS.map((k) => [k, r[k] ?? ''])) }];\n"
+      }
+    },
+    {
+      "id": "6dd6c577-c34e-3d1e-0fde-62785ae94001",
+      "name": "Save submission (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2240,
+        260
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "781b66f1-8d1d-d9c7-709f-e5fe5d576ffb",
+      "name": "Email me the inquiry",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2460,
+        260
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $(\"Validate & classify\").first().json.config.ownerEmail }}",
+        "subject": "={{ ($json.is_test ? \"[TEST] \" : \"\") + \"New project inquiry: \" + $json.name + ($json.company ? \" (\" + $json.company + \")\" : \"\") + \" · \" + $json.budget }}",
+        "emailType": "text",
+        "message": "={{ \"Name: \" + $json.name + \"\\nEmail: \" + $json.email + \"\\nCompany: \" + ($json.company || \"-\") + \"\\nBudget: \" + $(\"Validate & classify\").first().json.data.budgetLabel + \"\\nPage: \" + ($json.page || \"-\") + \"\\nReceived: \" + $json.received_at + \"\\nID: \" + $json.submission_id + \"\\n\\n\" + $json.description + \"\\n\\n(Reply to this email to answer them directly.)\" }}",
+        "options": {
+          "appendAttribution": false,
+          "replyTo": "={{ $json.email }}"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "YOUR_GMAIL_O_AUTH2_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "faef925c-5c93-d1a7-d415-5c58a1ad0328",
+      "name": "Result: accepted (200)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2680,
+        260
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { status: 200, ok: true, id: $('Accepted row').first().json.submission_id, notified: !$json.error } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "When called with a submission": {
+      "main": [
+        [
+          {
+            "node": "Validate & classify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & classify": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "Result: invalid (400)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Spam row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Guard input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Spam row": {
+      "main": [
+        [
+          {
+            "node": "Log spam (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log spam (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Result: spam (200)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard input": {
+      "main": [
+        [
+          {
+            "node": "Rate limit (Abuse Guard)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate limit (Abuse Guard)": {
+      "main": [
+        [
+          {
+            "node": "Within limits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Within limits?": {
+      "main": [
+        [
+          {
+            "node": "Earlier submissions (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rate-limited row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate-limited row": {
+      "main": [
+        [
+          {
+            "node": "Log rate-limited (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log rate-limited (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Result: too many (429)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Earlier submissions (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "New message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New message?": {
+      "main": [
+        [
+          {
+            "node": "Accepted row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result: duplicate (200)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accepted row": {
+      "main": [
+        [
+          {
+            "node": "Save submission (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save submission (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Email me the inquiry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email me the inquiry": {
+      "main": [
+        [
+          {
+            "node": "Result: accepted (200)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  }
+}

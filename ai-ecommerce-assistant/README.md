@@ -11,7 +11,7 @@ Answers customer messages from **email** and a **chat webhook**: classifies inte
 
 | File | What it does | Trigger |
 | --- | --- | --- |
-| `workflow-intake.json` | Gmail (label `portfolio-support`) and a chat webhook (`POST /webhook/store-assistant-chat` with `{name, email, message}` → `{reply}`) | Gmail poll / Webhook |
+| `workflow-intake.json` | Gmail (label `portfolio-support`, rate-limited per sender) and a chat webhook (`POST /webhook/store-assistant-chat` with `{name, email, message}` → `{reply}`), protected by **Header Auth**, input validation and the **Abuse Guard** (10 per 10 min per email, 20 per IP, 300/day). Call it from your backend, never directly from a browser | Gmail poll / Webhook |
 | `workflow-core.json` | Classify → verify order → grounded reply → ticket if needed → log | Sub-workflow |
 
 ## How it works

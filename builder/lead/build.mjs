@@ -8,6 +8,7 @@ import path from 'node:path';
 import { workflow, codeOf, inject, RETRY, rl, CREDS, uuidFrom } from '../lib.mjs';
 import { INSTANCE, NAMES, idOf, projectConfig, errorSettings, BUILDER } from '../instance.mjs';
 import { normalizeLead, fnv1a, decideAction, routeLead, planFollowups, LEAD_COLUMNS } from './logic.mjs';
+import { guardCall } from '../guard/build.mjs';
 
 export const LEAD_CONFIG = projectConfig(path.join(BUILDER, 'lead'), {
   sheetId: '',
@@ -172,10 +173,12 @@ function buildCore(c, exportMode) {
         codeOf(() => {
           // If the AI call failed, routeLead falls back to "needs_review" + a safe template reply.
           const lead = $('Decide action').first().json;
-          const ai = $json.output;
+          // testFail is honored ONLY for isTest leads (normalizeLead drops it otherwise)
+          const ai = lead.testFail === 'ai' ? undefined : $json.output;
           const r = routeLead(lead, ai, lead.config.hotThreshold, lead.config.followupDays, new Date().toISOString());
           const note = `AI lead score: ${r.score ?? 'n/a'}/100 (${r.route}). Intent: ${r.intent}, urgency: ${r.urgency}, budget: ${r.budgetSignal}. Why: ${r.reason} | Source: ${lead.source} | Message: ${lead.message}`;
-          return [{ json: { ...lead, ...r, aiError: ai ? '' : $json.error?.message ?? 'no AI output', note } }];
+          const aiError = ai ? '' : lead.testFail === 'ai' ? 'simulated AI outage (test)' : $json.error?.message ?? 'no AI output';
+          return [{ json: { ...lead, ...r, aiError, note } }];
         }),
     },
     [1340, 0],
@@ -188,7 +191,7 @@ function buildCore(c, exportMode) {
     {
       jsCode: codeOf(() => {
         const l = $json;
-        return [{ json: { provider: l.config.crmProvider, contact: { email: l.email, firstName: l.firstName === 'there' ? '' : l.firstName, lastName: l.lastName, company: l.company, phone: l.phone, source: l.source }, lead: { leadId: l.leadId, score: l.score, status: l.route, intent: l.intent }, note: l.note } }];
+        return [{ json: { provider: l.testFail === 'crm' ? 'simulated-outage' : l.config.crmProvider, contact: { email: l.email, firstName: l.firstName === 'there' ? '' : l.firstName, lastName: l.lastName, company: l.company, phone: l.phone, source: l.source }, lead: { leadId: l.leadId, score: l.score, status: l.route, intent: l.intent }, note: l.note } }];
       }),
     },
     [1780, -100],
@@ -224,7 +227,7 @@ function buildCore(c, exportMode) {
     {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 2 },
-        conditions: [{ id: 'is-hot', leftValue: '={{ $json.route }}', rightValue: 'hot', operator: { type: 'string', operation: 'equals' } }],
+        conditions: [{ id: 'is-hot', leftValue: "={{ ['hot','needs_review'].includes($json.route) }}", rightValue: true, operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and',
       },
       options: {},
@@ -237,7 +240,7 @@ function buildCore(c, exportMode) {
     2.2,
     gmailSend(
       '={{ $json.config.ownerEmail }}',
-      '={{ ($json.isTest ? "[TEST] " : "") + "🔥 Hot lead (" + $json.score + "/100): " + ($json.name || $json.contactKey) + ($json.company ? " · " + $json.company : "") }}',
+      '={{ ($json.isTest ? "[TEST] " : "") + ($json.route === "needs_review" ? "⚠️ Lead needs manual review (AI unavailable): " : "🔥 Hot lead (" + $json.score + "/100): ") + ($json.name || $json.contactKey) + ($json.company ? " · " + $json.company : "") }}',
       '={{ "Score: " + $json.score + "/100 · " + $json.intent + " · urgency " + $json.urgency + "\\nWhy: " + $json.reason + "\\n\\nSummary: " + $json.summary + "\\n\\nContact: " + ($json.email || "(no email)") + ($json.phone ? " · " + $json.phone : "") + "\\nSource: " + $json.source + ($json.crmContactId ? "\\nCRM (" + $json.config.crmProvider + "): " + $json.crmContactId : "") + "\\n\\nOriginal message:\\n" + $json.message }}',
     ),
     [2880, -160],
@@ -504,10 +507,22 @@ function buildIntake(c, exportMode) {
       [220, 440],
     );
   }
-  wf.add('Process lead (Core)', 'n8n-nodes-base.executeWorkflow', 1.2, { source: 'database', workflowId: rl(idOf('leadCore', exportMode), 'id'), mode: 'each', options: { waitForSubWorkflow: false } }, [480, 220]);
-  wf.chain('Website form', 'Normalize form', 'Process lead (Core)');
-  wf.chain('New lead email', 'Normalize email', 'Process lead (Core)');
-  if (withTelegram) wf.chain('Telegram message', 'Normalize Telegram', 'Process lead (Core)');
+  wf.add('Process lead (Core)', 'n8n-nodes-base.executeWorkflow', 1.2, { source: 'database', workflowId: rl(idOf('leadCore', exportMode), 'id'), mode: 'each', options: { waitForSubWorkflow: false } }, [1540, 220]);
+
+  // Rate limits (Abuse Guard): the form is public, so each email gets 3 submissions/hour; Gmail senders 5/hour.
+  wf.add('For each lead', 'n8n-nodes-base.splitInBatches', 3, { options: {} }, [480, 120]);
+  wf.add('Guard input', 'n8n-nodes-base.code', 2, { jsCode: codeOf(() => [{ json: { scope: $json.source === 'email' ? 'lead_email' : 'lead_form', key: $json.email } }]) }, [700, 200]);
+  guardCall(wf, 'Rate limit', [920, 200], exportMode);
+  wf.add('Within limits?', 'n8n-nodes-base.if', 2.2, ifTrue('ok', '={{ $json.allowed }}'), [1140, 200]);
+  wf.add('Lead', 'n8n-nodes-base.code', 2, { jsCode: codeOf(() => [{ json: $('For each lead').first().json }]) }, [1340, 160]);
+  wf.chain('Website form', 'Normalize form', 'For each lead');
+  wf.chain('New lead email', 'Normalize email', 'For each lead');
+  wf.connect('For each lead', 'Guard input', 1);
+  wf.chain('Guard input', 'Rate limit', 'Within limits?');
+  wf.connect('Within limits?', 'Lead', 0);
+  wf.connect('Within limits?', 'For each lead', 1);
+  wf.chain('Lead', 'Process lead (Core)', 'For each lead');
+  if (withTelegram) wf.chain('Telegram message', 'Normalize Telegram', 'For each lead');
   return wf;
 }
 

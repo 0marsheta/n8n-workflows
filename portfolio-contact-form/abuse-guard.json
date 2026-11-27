@@ -1,0 +1,292 @@
+{
+  "name": "[Portfolio] Abuse Guard",
+  "nodes": [
+    {
+      "id": "4051b6a4-3fef-459b-a2c1-805f287bd511",
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "be11531a-6255-5fc2-2451-f4cd092d8f5d",
+      "name": "Prepare request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// ── LIMITS per scope: [max requests, window in minutes] ──\nconst LIMITS = {\n  \"contact\": {\n    \"perKey\": [\n      3,\n      60\n    ],\n    \"perIp\": [\n      5,\n      60\n    ],\n    \"global\": [\n      50,\n      1440\n    ]\n  },\n  \"chat\": {\n    \"perKey\": [\n      10,\n      10\n    ],\n    \"perIp\": [\n      20,\n      10\n    ],\n    \"global\": [\n      300,\n      1440\n    ]\n  },\n  \"support_email\": {\n    \"perKey\": [\n      5,\n      60\n    ],\n    \"perIp\": null,\n    \"global\": [\n      200,\n      1440\n    ]\n  },\n  \"lead_form\": {\n    \"perKey\": [\n      3,\n      60\n    ],\n    \"perIp\": null,\n    \"global\": [\n      100,\n      1440\n    ]\n  },\n  \"lead_email\": {\n    \"perKey\": [\n      5,\n      60\n    ],\n    \"perIp\": null,\n    \"global\": [\n      200,\n      1440\n    ]\n  }\n};\n\nconst r = $input.first().json;\nif (!LIMITS[r.scope]) throw new Error(`Unknown guard scope \"${r.scope}\"`);\nreturn [{ json: { scope: r.scope, key: String(r.key ?? ''), ip: String(r.ip ?? ''), now: r.now || new Date().toISOString(), limits: LIMITS[r.scope] } }];\n"
+      }
+    },
+    {
+      "id": "1827fd5a-7ddb-fe7c-321d-fb31067a12ab",
+      "name": "Recent requests (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "RateLog"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "scope",
+              "lookupValue": "={{ $json.scope }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "7e96748e-91b5-50a7-dfb2-8367a194c1fd",
+      "name": "Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "jsCode": "function guardHash(s) {\n  let h = 0x811c9dc5;\n  const str = String(s ?? '').toLowerCase().trim();\n  for (let i = 0; i < str.length; i++) {\n    h ^= str.charCodeAt(i);\n    h = Math.imul(h, 0x01000193) >>> 0;\n  }\n  return h.toString(16).padStart(8, '0');\n}\n\nfunction guardDecide(rows, req, limits) {\n  const now = new Date(req.now).getTime();\n  const keyId = req.key ? 'k:' + guardHash(req.key) : '';\n  const ipId = req.ip ? 'ip:' + guardHash(req.ip) : '';\n  const within = (id, minutes) =>\n    (rows ?? []).filter((r) => r && r.key === id && now - new Date(r.at).getTime() < minutes * 60000 && now - new Date(r.at).getTime() >= 0);\n  const checks = [\n    ['global', 'g', limits.global],\n    ['per key', keyId, limits.perKey],\n    ['per IP', ipId, limits.perIp],\n  ];\n  for (const [label, id, lim] of checks) {\n    if (!id || !lim) continue;\n    const [max, minutes] = lim;\n    const hits = within(id, minutes);\n    if (hits.length >= max) {\n      const oldest = Math.min(...hits.map((r) => new Date(r.at).getTime()));\n      return { allowed: false, reason: `${label} limit (${max} per ${minutes} min)`, retryAfterSec: Math.max(1, Math.ceil((oldest + minutes * 60000 - now) / 1000)), rowsToLog: [] };\n    }\n  }\n  const at = new Date(now).toISOString();\n  const rowsToLog = [['g'], [keyId], [ipId]].filter(([id]) => id).map(([id]) => ({ at, scope: req.scope, key: id }));\n  return { allowed: true, reason: '', retryAfterSec: 0, rowsToLog };\n}\n\nconst req = $('Prepare request').first().json; const d = guardDecide($input.all().map((i) => i.json), req, req.limits); return [{ json: { ...d, scope: req.scope } }];\n"
+      }
+    },
+    {
+      "id": "0a7687c0-67e4-89b0-4dd1-b68ca1dae17b",
+      "name": "Allowed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "allowed",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6282566e-cfbe-794d-2365-86aa413bb5ae",
+      "name": "Rows to log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "jsCode": "return $json.rowsToLog.map((r) => ({ json: r }));\n"
+      }
+    },
+    {
+      "id": "ca2d4239-a9bf-6a09-3091-a3856fb2efa8",
+      "name": "Log request (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "RateLog"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "YOUR_GOOGLE_SHEETS_O_AUTH2_API_CREDENTIAL"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "aedc4577-73e8-c6d9-f7ae-d064239d880a",
+      "name": "Result: allowed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { allowed: true, scope: $('Decide').first().json.scope } }];\n"
+      }
+    },
+    {
+      "id": "3246d226-233d-109a-04ff-8b25c9acbc06",
+      "name": "Result: blocked",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { allowed: false, scope: $json.scope, reason: $json.reason, retryAfterSec: $json.retryAfterSec } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "When called": {
+      "main": [
+        [
+          {
+            "node": "Prepare request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare request": {
+      "main": [
+        [
+          {
+            "node": "Recent requests (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recent requests (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Allowed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allowed?": {
+      "main": [
+        [
+          {
+            "node": "Rows to log",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result: blocked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rows to log": {
+      "main": [
+        [
+          {
+            "node": "Log request (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log request (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Result: allowed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  }
+}

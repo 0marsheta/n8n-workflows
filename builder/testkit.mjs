@@ -15,8 +15,29 @@ const env = Object.fromEntries(
     .map((m) => [m[1], m[2]]),
 );
 
+/** Retry only when the TCP connection itself failed (the request never reached n8n), so nothing runs twice. */
+async function fetchConnectRetry(url, init, tries = 4) {
+  for (let i = 1; ; i++) {
+    try {
+      return await fetch(url, init);
+    } catch (e) {
+      const code = e?.cause?.code ?? e?.cause?.errors?.[0]?.code;
+      if (i >= tries || !['ETIMEDOUT', 'ENETUNREACH', 'ECONNREFUSED', 'EAI_AGAIN'].includes(code)) throw e;
+      console.log(`  (network: ${code}, retrying ${i}/${tries - 1}…)`);
+      await new Promise((r) => setTimeout(r, 3000 * i));
+    }
+  }
+}
+
+// Pace calls: Google Sheets allows ~60 requests/min per user, and each test step uses several.
+let lastCall = 0;
+const PACE_MS = 2500;
+
 export async function runner(action, body = {}) {
-  const res = await fetch(`${env.N8N_URL.replace(/\/$/, '')}/webhook/${INSTANCE.testPath}`, {
+  const wait = lastCall + PACE_MS - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  lastCall = Date.now();
+  const res = await fetchConnectRetry(`${env.N8N_URL.replace(/\/$/, '')}/webhook/${INSTANCE.testPath}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-test-token': INSTANCE.testToken },
     body: JSON.stringify({ action, ...body }),

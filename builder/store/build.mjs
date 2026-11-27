@@ -7,6 +7,7 @@ import path from 'node:path';
 import { workflow, codeOf, inject, RETRY, rl, CREDS, uuidFrom } from '../lib.mjs';
 import { INSTANCE, NAMES, idOf, projectConfig, errorSettings, BUILDER } from '../instance.mjs';
 import { gmailSend, sheetsAppend, ifTrue } from '../lead/build.mjs';
+import { authWebhook, guardCall } from '../guard/build.mjs';
 import {
   normalizeMessage, planRoute, verifyOrder, replyMode, ticketPriority,
   ORDER_COLUMNS, KNOWLEDGE_COLUMNS, TICKET_COLUMNS, CONVERSATION_COLUMNS,
@@ -128,8 +129,9 @@ function buildCore(c, exportMode) {
         inject(planRoute) +
         codeOf(() => {
           const msg = $('Message + knowledge').first().json;
-          const plan = planRoute(msg, $json.output, msg.config.minConfidence);
-          return [{ json: { ...msg, plan, aiError: $json.output ? '' : $json.error?.message ?? 'no AI output' } }];
+          const ai = msg.testFail === 'classifier' ? undefined : $json.output; // test-only failure injection
+          const plan = planRoute(msg, ai, msg.config.minConfidence);
+          return [{ json: { ...msg, plan, aiError: ai ? '' : msg.testFail ? 'simulated classifier outage (test)' : $json.error?.message ?? 'no AI output' } }];
         }),
     },
     [1120, 300],
@@ -179,7 +181,7 @@ function buildCore(c, exportMode) {
         codeOf(() => {
           // Escalations always get a ticket; knowledge questions get one if the KB didn't cover them.
           const m = $('Verify order & pick mode').first().json;
-          const w = $json.output;
+          const w = m.testFail === 'writer' ? undefined : $json.output; // test-only failure injection
           const fallback = `Hi ${m.firstName}, thanks for your message. A member of our team will follow up with you personally.`;
           const answered = Boolean(w?.answered) && m.mode !== 'escalate';
           const needsTicket = m.mode === 'escalate' || (m.mode === 'knowledge' && !answered) || !w;
@@ -285,6 +287,8 @@ function buildCore(c, exportMode) {
 function buildIntake(c, exportMode) {
   const wf = workflow(NAMES.storeIntake);
   errorSettings(wf, exportMode);
+
+  // ── Email channel: per-sender rate limit, then Core ──
   wf.add('Support email', 'n8n-nodes-base.gmailTrigger', 1.3, { pollTimes: { item: [{ mode: 'everyMinute' }] }, simple: false, filters: { q: c.gmailSupportQuery, readStatus: 'unread' }, options: {} }, [0, 0], { credentials: CREDS.gmail });
   wf.add(
     'Normalize email',
@@ -294,20 +298,63 @@ function buildIntake(c, exportMode) {
       jsCode: codeOf(() => {
         return $input.all().map((i) => {
           const from = i.json.from?.value?.[0] ?? {};
-          return { json: { channel: 'email', name: from.name ?? '', email: from.address ?? '', subject: i.json.subject ?? '', message: (i.json.text ?? i.json.snippet ?? '').split(/\nOn .+ wrote:/)[0].trim(), gmailMessageId: i.json.id } };
+          return { json: { channel: 'email', name: from.name ?? '', email: from.address ?? '', subject: i.json.subject ?? '', message: (i.json.text ?? i.json.snippet ?? '').split(/\nOn .+ wrote:/)[0].trim().slice(0, 4000), gmailMessageId: i.json.id } };
         });
       }),
     },
     [220, 0],
   );
-  wf.add('Handle support email', 'n8n-nodes-base.executeWorkflow', 1.2, { source: 'database', workflowId: rl(idOf('storeCore', exportMode), 'id'), mode: 'each', options: { waitForSubWorkflow: false } }, [440, 0]);
+  wf.add('For each email', 'n8n-nodes-base.splitInBatches', 3, { options: {} }, [440, 0]);
+  wf.add('Email guard input', 'n8n-nodes-base.code', 2, { jsCode: codeOf(() => [{ json: { scope: 'support_email', key: $json.email } }]) }, [660, 80]);
+  guardCall(wf, 'Email rate limit', [880, 80], exportMode);
+  wf.add('Email allowed?', 'n8n-nodes-base.if', 2.2, ifTrue('ok', '={{ $json.allowed }}'), [1100, 80]);
+  wf.add('Email message', 'n8n-nodes-base.code', 2, { jsCode: codeOf(() => [{ json: $('For each email').first().json }]) }, [1320, 40]);
+  wf.add('Handle support email', 'n8n-nodes-base.executeWorkflow', 1.2, { source: 'database', workflowId: rl(idOf('storeCore', exportMode), 'id'), mode: 'once', options: { waitForSubWorkflow: true } }, [1540, 40], { onError: 'continueRegularOutput' });
+  wf.chain('Support email', 'Normalize email', 'For each email');
+  wf.connect('For each email', 'Email guard input', 1);
+  wf.chain('Email guard input', 'Email rate limit', 'Email allowed?');
+  wf.connect('Email allowed?', 'Email message', 0);
+  wf.connect('Email allowed?', 'For each email', 1);
+  wf.chain('Email message', 'Handle support email', 'For each email');
 
-  wf.add('Chat message', 'n8n-nodes-base.webhook', 2.1, { httpMethod: 'POST', path: 'store-assistant-chat', responseMode: 'responseNode', options: {} }, [0, 240], exportMode ? {} : { webhookId: uuidFrom('portfolio-store-chat') });
-  wf.add('Normalize chat', 'n8n-nodes-base.set', 3.4, { mode: 'raw', jsonOutput: '={{ JSON.stringify({ channel: "chat", name: $json.body.name || "", email: $json.body.email || "", message: String($json.body.message || "").slice(0, 2000) }) }}', options: {} }, [220, 240]);
-  wf.add('Handle chat', 'n8n-nodes-base.executeWorkflow', 1.2, { source: 'database', workflowId: rl(idOf('storeCore', exportMode), 'id'), mode: 'once', options: { waitForSubWorkflow: true } }, [440, 240]);
-  wf.add('Reply to chat', 'n8n-nodes-base.respondToWebhook', 1.4, { respondWith: 'json', responseBody: '={{ JSON.stringify({ reply: $json.reply, ticket: $json.ticket_id || null }) }}', options: {} }, [660, 240]);
-  wf.chain('Support email', 'Normalize email', 'Handle support email');
-  wf.chain('Chat message', 'Normalize chat', 'Handle chat', 'Reply to chat');
+  // ── Chat channel: Header Auth (server-to-server only) → validate → rate limit → Core → respond ──
+  const hook = authWebhook('store-assistant-chat', exportMode);
+  wf.add('Chat message (Header Auth)', 'n8n-nodes-base.webhook', 2.1, hook.params, [0, 360], hook.extra);
+  wf.add(
+    'Validate chat',
+    'n8n-nodes-base.code',
+    2,
+    {
+      jsCode: codeOf(() => {
+        // Only your backend can call this (Header Auth). Still: never trust the payload.
+        const b = $json.body ?? {};
+        const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, max);
+        const msg = { channel: 'chat', name: clean(b.name, 100), email: clean(b.email, 254).toLowerCase(), message: clean(b.message, 1000) };
+        const errors = [];
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(msg.email)) errors.push('email');
+        if (msg.message.length < 2) errors.push('message');
+        if (String(b.message ?? '').length > 1000) errors.push('message too long (max 1000)');
+        const ip = String($json.headers['x-client-ip'] || $json.headers['x-forwarded-for'] || '').split(',')[0].trim();
+        return [{ json: { ...msg, valid: errors.length === 0, errors, scope: 'chat', key: msg.email, ip } }];
+      }),
+    },
+    [220, 360],
+  );
+  wf.add('Chat valid?', 'n8n-nodes-base.if', 2.2, ifTrue('valid', '={{ $json.valid }}'), [440, 360]);
+  wf.add('Reply 400', 'n8n-nodes-base.respondToWebhook', 1.4, { respondWith: 'json', responseBody: '={{ JSON.stringify({ ok: false, error: "validation", fields: $json.errors }) }}', options: { responseCode: 400 } }, [660, 500]);
+  guardCall(wf, 'Chat rate limit', [660, 300], exportMode);
+  wf.add('Chat allowed?', 'n8n-nodes-base.if', 2.2, ifTrue('ok', '={{ $json.allowed }}'), [880, 300]);
+  wf.add('Reply 429', 'n8n-nodes-base.respondToWebhook', 1.4, { respondWith: 'json', responseBody: '={{ JSON.stringify({ ok: false, error: "rate_limited", retryAfterSec: $json.retryAfterSec }) }}', options: { responseCode: 429 } }, [1100, 440]);
+  wf.add('Chat input', 'n8n-nodes-base.code', 2, { jsCode: codeOf(() => { const m = $('Validate chat').first().json; return [{ json: { channel: 'chat', name: m.name, email: m.email, message: m.message } }]; }) }, [1100, 260]);
+  wf.add('Handle chat', 'n8n-nodes-base.executeWorkflow', 1.2, { source: 'database', workflowId: rl(idOf('storeCore', exportMode), 'id'), mode: 'once', options: { waitForSubWorkflow: true } }, [1320, 260]);
+  wf.add('Reply to chat', 'n8n-nodes-base.respondToWebhook', 1.4, { respondWith: 'json', responseBody: '={{ JSON.stringify({ ok: true, reply: $json.reply, ticket: $json.ticket_id || null }) }}', options: {} }, [1540, 260]);
+  wf.chain('Chat message (Header Auth)', 'Validate chat', 'Chat valid?');
+  wf.connect('Chat valid?', 'Chat rate limit', 0);
+  wf.connect('Chat valid?', 'Reply 400', 1);
+  wf.connect('Chat rate limit', 'Chat allowed?');
+  wf.connect('Chat allowed?', 'Chat input', 0);
+  wf.connect('Chat allowed?', 'Reply 429', 1);
+  wf.chain('Chat input', 'Handle chat', 'Reply to chat');
   return wf;
 }
 

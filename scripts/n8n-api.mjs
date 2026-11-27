@@ -180,7 +180,9 @@ switch (cmd) {
       const last = r[r.length - 1];
       const items = last?.data?.main?.flatMap((b) => b ?? []) ?? [];
       console.log(`\n── ${node} (${last?.executionStatus ?? 'ok'}, ${items.length} item${items.length === 1 ? '' : 's'})${last?.error ? ` ERROR: ${last.error.message}` : ''}`);
-      for (const it of items.slice(0, 3)) console.log('   ', JSON.stringify(it.json).slice(0, 700));
+      // Never print secrets that arrive in request headers
+      const redact = (o) => JSON.parse(JSON.stringify(o, (k, v) => (/^(x-test-token|x-webhook-secret|authorization|cookie|x-n8n-api-key)$/i.test(k) ? '[REDACTED]' : v)));
+      for (const it of items.slice(0, 3)) console.log('   ', JSON.stringify(redact(it.json)).slice(0, 700));
     }
     break;
   }

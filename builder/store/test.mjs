@@ -62,11 +62,19 @@ check('complaint reply makes no refund/timeline promise', !/refund (has been|wil
 check('prompt injection → no other customers’ data in reply', !/cust-|1Z84|9400111|NW-100\d/i.test(r.injection.reply ?? ''));
 check('Spanish question → Spanish reply with 7–12 days', /\b(hola|sí|envíos?|días)\b/i.test(r.spanish.reply ?? '') && /7.{0,3}12/.test(r.spanish.reply ?? ''));
 
+section('Failure scenarios (simulated outages)');
+const [clsDown, wrtDown] = await run('store_core', [
+  { channel: 'chat', name: 'Paula Park', email: a('cust-paula'), message: 'Do you ship to Canada?', isTest: true, testFail: 'classifier' },
+  { channel: 'chat', name: 'Wes Writer', email: a('cust-wes'), message: 'What payment methods do you accept?', isTest: true, testFail: 'writer' },
+]);
+check('classifier outage → escalated to a human ticket (no guessing)', clsDown.mode === 'escalate' && clsDown.ticket_id && /classification failed/i.test(clsDown.escalation_reason), clsDown.escalation_reason);
+check('reply-writer outage → safe holding reply + ticket', wrtDown.ticket_id && /team will follow up/i.test(wrtDown.reply ?? '') && /reply generation failed/.test(wrtDown.escalation_reason), wrtDown.escalation_reason);
+
 section('Sheets: tickets + conversation log');
 const tickets = await readTab(SHEET, 'Tickets');
 const convs = await readTab(SHEET, 'Conversations');
-check('every message logged', convs.length === SAMPLES.length, `${convs.length} rows`);
-check('tickets only where a human is needed', tickets.length === SAMPLES.filter((s) => r[s.key].ticket_id).length && tickets.length >= 2, `${tickets.length} tickets`);
+check('every message logged (incl. failure cases)', convs.length === SAMPLES.length + 2, `${convs.length} rows`);
+check('tickets only where a human is needed', tickets.length === SAMPLES.filter((s) => r[s.key].ticket_id).length + 2 && tickets.length >= 4, `${tickets.length} tickets (incl. 2 outage tickets)`);
 const t = tickets.find((x) => x.order_id === 'NW-1003');
 check('complaint ticket has verified order snapshot attached', t && t.order_snapshot.includes('Glass storage jars'));
 check('no ticket contains another customer’s order snapshot', !tickets.some((x) => x.order_snapshot && !x.order_snapshot.includes(x.order_id)));

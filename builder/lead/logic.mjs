@@ -84,6 +84,8 @@ export function normalizeLead(raw, nowIso) {
     canContact: problems.length === 0,
     problems: problems.join(', '),
     isTest: Boolean(raw.isTest),
+    // Failure injection for automated tests only: ignored unless isTest is set
+    testFail: raw.isTest ? String(raw.testFail ?? '') : '',
   };
 }
 
