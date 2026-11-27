@@ -74,7 +74,9 @@ function collectFiles(target) {
   if (stat.isFile()) return target.endsWith('.json') ? [target] : [];
   const out = [];
   for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
-    if (['node_modules', '.git', 'dist', '.astro'].includes(entry.name)) continue;
+    // Skip dependencies and LOCAL build output (git-ignored, never published)
+    if (['node_modules', '.git', 'dist', '.astro', 'out'].includes(entry.name)) continue;
+    if (entry.name.endsWith('.local.json') || entry.name === '.portfolio-ids.json') continue;
     const full = path.join(target, entry.name);
     if (entry.isDirectory()) out.push(...collectFiles(full));
     else if (entry.name.endsWith('.json') && !['package.json', 'package-lock.json', 'tsconfig.json'].includes(entry.name))
