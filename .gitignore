@@ -6,3 +6,13 @@
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Local n8n API access + created-workflow manifest
+.env
+.portfolio-ids.json
+
+# Builder: local config (sheet id, test token) and generated output
+builder/lead/config.local.json
+builder/*/config.local.json
+builder/out/
+builder/*.local.json
