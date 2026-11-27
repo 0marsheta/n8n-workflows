@@ -245,7 +245,7 @@ function buildCore(c, exportMode) {
   );
 
   wf.add('Reply via channel', 'n8n-nodes-base.switch', 3.4, { mode: 'expression', numberOutputs: 3, output: "={{ $json.source === 'telegram' ? 2 : ($json.gmailMessageId && !$json.isTest ? 1 : 0) }}" }, [2660, 120]);
-  const signature = '"\\n\\n— " + $json.config.senderName + "\\nAI Automation Engineer"';
+  const signature = '"\\n\\n— " + $json.config.senderName + "\\nAI Automation Developer"';
   wf.add(
     'Reply by email',
     'n8n-nodes-base.gmail',

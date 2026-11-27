@@ -367,7 +367,7 @@
         "sendTo": "={{ $json.email }}",
         "subject": "={{ ($json.isTest ? \"[TEST] \" : \"\") + \"Thanks for reaching out, \" + $json.firstName }}",
         "emailType": "text",
-        "message": "={{ $json.reply + \"\\n\\n— \" + $json.config.senderName + \"\\nAI Automation Engineer\" }}",
+        "message": "={{ $json.reply + \"\\n\\n— \" + $json.config.senderName + \"\\nAI Automation Developer\" }}",
         "options": {
           "appendAttribution": false,
           "senderName": "={{ $json.config.senderName }}"
@@ -397,7 +397,7 @@
         "operation": "reply",
         "messageId": "={{ $json.gmailMessageId }}",
         "emailType": "text",
-        "message": "={{ $json.reply + \"\\n\\n— \" + $json.config.senderName + \"\\nAI Automation Engineer\" }}",
+        "message": "={{ $json.reply + \"\\n\\n— \" + $json.config.senderName + \"\\nAI Automation Developer\" }}",
         "options": {
           "appendAttribution": false,
           "senderName": "={{ $json.config.senderName }}"

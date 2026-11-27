@@ -2,13 +2,13 @@
 /**
  * Build every [Portfolio] workflow and push it to n8n in dependency order.
  *
- *   node builder/deploy.mjs                 build + push + publish sub-workflows and the Test Runner
+ *   node builder/deploy.mjs                 build + push + publish sub-workflows (add --runner to publish the Test Runner)
  *   node builder/deploy.mjs --build-only    only write builder/out/*.json
  *   node builder/deploy.mjs --export        write sanitized copies into the project folders (for GitHub)
  *
  * Publishing rules (n8n 2.x requires published sub-workflows):
- *   - Published automatically: Error Alerts, CRM, every "Core"/"Follow-ups" sub-workflow, Test Runner.
- *     These have NO external trigger, except the token-protected Test Runner.
+ *   - Published automatically: Error Alerts, CRM, every "Core"/"Follow-ups" sub-workflow (NO external trigger).
+ *   - Test Runner: published only with --runner (token-protected webhook for tests and demo recordings).
  *   - NEVER published automatically: Intake, Schedule and Weekly Briefs (real triggers) → go-live step.
  */
 import fs from 'node:fs';
@@ -33,7 +33,8 @@ const PLAN = [
   { file: 'store-intake.json', name: '[Portfolio] Store Assistant · Intake', publish: false, optional: true },
   { file: 'content-core.json', name: '[Portfolio] Content · Core', publish: true, optional: true },
   { file: 'content-intake.json', name: '[Portfolio] Content · Weekly Briefs', publish: false, optional: true },
-  { file: 'test-runner.json', name: '[Portfolio] Test Runner', publish: true },
+  // The Test Runner is only published with --runner (testing / demo recording), never by default.
+  { file: 'test-runner.json', name: '[Portfolio] Test Runner', publish: process.argv.includes('--runner') },
 ];
 
 /** Build in a fresh process each time so newly created workflow IDs are picked up. */
