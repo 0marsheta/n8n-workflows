@@ -2,7 +2,7 @@
 
 Captures leads from a **website form** and **Gmail**, validates and deduplicates them, scores them with **OpenAI** (0–100 with a reason), saves them to a **CRM** (Google Sheets today; HubSpot ready), replies automatically, alerts the owner about hot leads, and runs a 3-step follow-up sequence that stops as soon as the lead replies.
 
-📄 **Case study:** https://omar-sheta.vercel.app/projects/ai-lead-management <!-- TODO: your real URL -->
+📄 **Case study:** https://omarsheta.com/projects/ai-lead-management
 
 ![Workflow canvas](./screenshots/workflow.png)
 <!-- TODO: add screenshots/workflow.png, a full n8n canvas of workflow-core.json, at least 2400px wide -->

@@ -2,7 +2,7 @@
 
 Turns a content brief into **3 ideas**, picks the strongest, and writes drafts for **LinkedIn, X, Instagram and a short video script** with **OpenAI**. Platform rules are enforced in code, not left to the AI: character limits, hashtag counts, no links, banned brand words. Drafts are saved to **Google Sheets** and sent to a human for **approval by email** (Approve / Reject buttons). Only approved posts become "ready to publish".
 
-📄 **Case study:** https://omar-sheta.vercel.app/projects/ai-content-automation <!-- TODO: your real URL -->
+📄 **Case study:** https://omarsheta.com/projects/ai-content-automation
 
 ![Workflow canvas](./screenshots/workflow.png)
 <!-- TODO: add screenshots/workflow.png, a full n8n canvas of workflow-core.json -->

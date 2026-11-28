@@ -2,7 +2,7 @@
 
 Answers customer messages from **email** and a **chat webhook**: classifies intent and sentiment with **OpenAI**, looks up orders (only after verifying the sender's email), answers from an approved **knowledge base**, and escalates complaints or uncovered questions to a human with a prioritized **ticket**. Built and tested on a demo store ("Northwind Goods") whose orders, knowledge base and tickets live in **Google Sheets**.
 
-📄 **Case study:** https://omar-sheta.vercel.app/projects/ai-ecommerce-assistant <!-- TODO: your real URL -->
+📄 **Case study:** https://omarsheta.com/projects/ai-ecommerce-assistant
 
 ![Workflow canvas](./screenshots/workflow.png)
 <!-- TODO: add screenshots/workflow.png, a full n8n canvas of workflow-core.json -->

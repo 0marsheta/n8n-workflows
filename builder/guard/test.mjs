@@ -64,7 +64,7 @@ process.env.CONTACT_WEBHOOK_SECRET = INSTANCE.testToken;
 const { POST } = await import(pathToFileURL(path.resolve(ROOT, '..', 'api', 'contact.ts')).href);
 const post = async (body, ip = '203.0.113.7', extra = {}) => {
   await new Promise((r) => setTimeout(r, 2500)); // pace for the Google Sheets API quota
-  const res = await POST(new Request('https://omar-sheta.vercel.app/api/contact', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://omar-sheta.vercel.app', host: 'omar-sheta.vercel.app', 'x-forwarded-for': ip, ...extra }, body: JSON.stringify(body) }));
+  const res = await POST(new Request('https://omarsheta.com/api/contact', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://omarsheta.com', host: 'omarsheta.com', 'x-forwarded-for': ip, ...extra }, body: JSON.stringify(body) }));
   return { status: res.status, body: await res.json() };
 };
 const form = (o) => ({ name: 'Vercel Tester', email: a('contact-vercel'), company: '', budget: 'not-sure', description: 'End-to-end test from the real Vercel function code.', website: '', page: '/', ...o });

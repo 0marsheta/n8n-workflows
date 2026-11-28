@@ -3,13 +3,13 @@
 Production-style AI automations built with **n8n**, **LLMs** and **APIs**. Each folder contains a sanitized workflow export you can import into your own n8n instance, plus setup notes.
 
 > 📂 Full case studies (problem, architecture, demo videos):
-> **[Portfolio →](https://omar-sheta.vercel.app)** <!-- TODO: replace with your real portfolio URL -->
+> **[Portfolio →](https://omarsheta.com)**
 
 | Project | What it does | Tested with | Case study |
 | --- | --- | --- | --- |
-| [AI Lead Management System](./ai-lead-management) | Form + Gmail intake, AI lead scoring, swappable CRM module (Google Sheets / HubSpot), auto-replies, hot-lead alerts, 3-step follow-ups | 25 end-to-end checks | [Read →](https://omar-sheta.vercel.app/projects/ai-lead-management) |
-| [AI E-commerce Assistant](./ai-ecommerce-assistant) | Email + chat support: intent/sentiment classification, verified order lookup, answers from a knowledge base, prioritized tickets | 14 end-to-end checks | [Read →](https://omar-sheta.vercel.app/projects/ai-ecommerce-assistant) |
-| [AI Content Automation](./ai-content-automation) | Brief → ideas → LinkedIn / X / Instagram / video drafts, platform rules in code, human approval by email | 14 end-to-end checks + real approval | [Read →](https://omar-sheta.vercel.app/projects/ai-content-automation) |
+| [AI Lead Management System](./ai-lead-management) | Form + Gmail intake, AI lead scoring, swappable CRM module (Google Sheets / HubSpot), auto-replies, hot-lead alerts, 3-step follow-ups | 25 end-to-end checks | [Read →](https://omarsheta.com/projects/ai-lead-management) |
+| [AI E-commerce Assistant](./ai-ecommerce-assistant) | Email + chat support: intent/sentiment classification, verified order lookup, answers from a knowledge base, prioritized tickets | 14 end-to-end checks | [Read →](https://omarsheta.com/projects/ai-ecommerce-assistant) |
+| [AI Content Automation](./ai-content-automation) | Brief → ideas → LinkedIn / X / Instagram / video drafts, platform rules in code, human approval by email | 14 end-to-end checks + real approval | [Read →](https://omarsheta.com/projects/ai-content-automation) |
 | [Portfolio contact form](./portfolio-contact-form) | Receives portfolio contact-form submissions (Header Auth) and emails them to me | n/a | n/a |
 
 All workflows were built and tested on a self-hosted **n8n 2.48** instance with OpenAI, Gmail and Google Sheets.
